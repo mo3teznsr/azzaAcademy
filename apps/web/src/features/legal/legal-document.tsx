@@ -1,14 +1,21 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useI18n } from '@/lib/i18n/provider';
 
-const anchor = (i: number) => `s${i + 1}`;
+/** A section's link target: its own `id` when it has one (stable for external links), else its position. */
+const anchorOf = (s: { id?: string }, i: number) => s.id ?? `s${i + 1}`;
 const num = (i: number) => String(i + 1).padStart(2, '0');
 
 /** Shared layout for /privacy and /terms: numbered contents rail (sticky on desktop) + long-form sections. */
 export function LegalDocument({ kind }: { kind: 'privacy' | 'terms' }) {
   const { t } = useI18n();
   const doc = t.legal[kind];
+  // Links like /privacy#delete-your-data (Meta's data deletion URL) land on their section once the page has rendered.
+  useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1));
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
   return (
     <article className="mx-auto flex w-full max-w-[1360px] flex-col gap-12 px-4 sm:px-6 lg:px-10">
       <header className="flex max-w-3xl flex-col gap-5">
@@ -25,7 +32,7 @@ export function LegalDocument({ kind }: { kind: 'privacy' | 'terms' }) {
           <ol className="flex flex-col border-s border-border">
             {doc.sections.map((s, i) => (
               <li key={s.heading}>
-                <a href={`#${anchor(i)}`} className="flex min-h-11 items-center gap-3 ps-4 text-sm text-soft-foreground no-underline hover:text-foreground">
+                <a href={`#${anchorOf(s, i)}`} className="flex min-h-11 items-center gap-3 ps-4 text-sm text-soft-foreground no-underline hover:text-foreground">
                   <span className="font-mono text-xs text-muted-foreground" dir="ltr">
                     {num(i)}
                   </span>
@@ -37,8 +44,8 @@ export function LegalDocument({ kind }: { kind: 'privacy' | 'terms' }) {
         </nav>
         <div className="flex flex-col gap-12">
           {doc.sections.map((s, i) => (
-            <section key={s.heading} id={anchor(i)} aria-labelledby={`${anchor(i)}-h`} className="scroll-mt-8 flex flex-col gap-4 border-t border-border pt-6">
-              <h2 id={`${anchor(i)}-h`} className="flex items-baseline gap-4 font-display text-[28px] leading-[1] font-extrabold">
+            <section key={s.heading} id={anchorOf(s, i)} aria-labelledby={`${anchorOf(s, i)}-h`} className="scroll-mt-8 flex flex-col gap-4 border-t border-border pt-6">
+              <h2 id={`${anchorOf(s, i)}-h`} className="flex items-baseline gap-4 font-display text-[28px] leading-[1] font-extrabold">
                 <span className="font-mono text-sm font-normal text-onair-fg" dir="ltr">
                   {num(i)}
                 </span>
