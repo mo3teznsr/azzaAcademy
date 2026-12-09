@@ -28,6 +28,8 @@ export const SOCKET_EVENTS = {
   WB_EVENT: 'wb:event',
   POLL_UPDATE: 'poll:update',
   BREAKOUT_UPDATE: 'breakout:update',
+  CRM_MESSAGE: 'crm:message',
+  CRM_CONVERSATION: 'crm:conversation',
 } as const;
 
 export interface ChatMessageEvent {

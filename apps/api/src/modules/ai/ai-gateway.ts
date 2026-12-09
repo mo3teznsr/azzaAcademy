@@ -1,6 +1,6 @@
 import { AI_PROVIDER_BASE_URLS, type AiProvider, type AiTask } from '@azza/shared';
 import { AppError, BusinessRuleError } from '../../core/errors';
-import type { Clock, LlmChatRequest, LlmClientFactory, LlmUsage } from '../../core/ports';
+import type { Clock, LlmChatRequest, LlmClientFactory, LlmToolCall, LlmUsage } from '../../core/ports';
 import type { SecretBox } from '../../infrastructure/crypto/secret-box';
 import { LlmProviderError } from '../../infrastructure/ai/llm-clients';
 import type { AiAssignmentRow, AiCredentialRow, AiRepository } from './ai.repository';
@@ -50,10 +50,15 @@ export class AiGateway {
     return !!(await this.repo.getAssignment(task));
   }
 
-  async chat(task: AiTask, req: Omit<LlmChatRequest, 'model'>, ctx: AiCallContext): Promise<AiCallMeta & { text: string }> {
+  /** The main model assigned to a task (null when none). Embeddings are tagged with it, so a model change re-indexes. */
+  async modelFor(task: AiTask): Promise<string | null> {
+    return (await this.repo.getAssignment(task))?.model ?? null;
+  }
+
+  async chat(task: AiTask, req: Omit<LlmChatRequest, 'model'>, ctx: AiCallContext): Promise<AiCallMeta & { text: string; toolCalls: LlmToolCall[] }> {
     return this.run(task, ctx, async (client, model) => {
       const r = await client.chat({ ...req, model });
-      return { usage: r.usage, value: { text: r.text } };
+      return { usage: r.usage, value: { text: r.text, toolCalls: r.toolCalls ?? [] } };
     });
   }
 

@@ -1976,6 +1976,343 @@ model AiUsage {
   @@index([userId, createdAt])
 }
 
+// ───────────────────────── CRM inbox ─────────────────────────
+
+enum CrmChannel {
+  WEBSITE
+  WHATSAPP
+  MESSENGER
+  INSTAGRAM
+}
+
+/// Sales pipeline stage of a contact.
+enum CrmStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  DEMO
+  ENROLLED
+  LOST
+}
+
+enum CrmConversationStatus {
+  OPEN
+  PENDING
+  CLOSED
+}
+
+enum CrmDirection {
+  IN
+  OUT
+}
+
+enum CrmAuthor {
+  CONTACT
+  AGENT
+  AI
+  SYSTEM
+}
+
+enum CrmMessageStatus {
+  RECEIVED
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+/// A person who wrote to Azza on any channel; one contact can have several channel identities.
+model CrmContact {
+  id            String            @id @default(cuid())
+  name          String            @default("")
+  email         String?
+  phone         String?
+  /// Linked when they have an Azza account (matched by email or phone, or set by staff).
+  userId        String?
+  stage         CrmStage          @default(NEW)
+  /// Where they first came from: whatsapp, instagram, messenger, website, or a UTM source.
+  source        String            @default("")
+  /// 0–100, how likely to enroll (set by staff or the AI agent).
+  score         Int               @default(0)
+  tags          String[]          @default([])
+  locale        String?
+  lastMessageAt DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  identities    CrmIdentity[]
+  conversations CrmConversation[]
+  notes         CrmNote[]
+
+  @@index([stage])
+  @@index([lastMessageAt])
+  @@index([userId])
+  @@index([email])
+}
+
+/// A contact's address on one channel: WhatsApp wa_id, Messenger PSID, Instagram IGSID, or a website visitor id.
+model CrmIdentity {
+  id          String     @id @default(cuid())
+  contactId   String
+  contact     CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel     CrmChannel
+  externalId  String
+  displayName String?
+
+  @@unique([channel, externalId])
+  @@index([contactId])
+}
+
+model CrmConversation {
+  id            String                @id @default(cuid())
+  contactId     String
+  contact       CrmContact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  identityId    String
+  channel       CrmChannel
+  status        CrmConversationStatus @default(OPEN)
+  assigneeId    String?
+  unread        Int                   @default(0)
+  lastMessageAt DateTime              @default(now())
+  /// The contact's latest message: WhatsApp allows free-form replies for 24 hours after it.
+  lastInboundAt DateTime?
+  /// Website chat: sha256 of the visitor's secret token.
+  visitorTokenHash String?           @unique
+  /// The AI agent stays quiet here (a person took over, or it handed off).
+  aiPaused      Boolean               @default(false)
+  /// Why the agent handed the conversation to a person.
+  handoffReason String?
+  /// The agent's suggested reply (suggest mode, or a person owns the conversation).
+  aiDraft       String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  messages      CrmMessage[]
+
+  @@index([status, lastMessageAt])
+  @@index([contactId])
+  @@index([assigneeId])
+}
+
+model CrmMessage {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   CrmConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      CrmDirection
+  author         CrmAuthor
+  /// The staff member who sent it (AGENT).
+  authorId       String?
+  body           String           @default("")
+  /// [{ type: 'image' | 'audio' | 'video' | 'file', url?, name? }]
+  attachments    Json             @default("[]")
+  /// The channel's message id (wamid, mid): dedupes webhook redeliveries and matches delivery receipts.
+  externalId     String?          @unique
+  status         CrmMessageStatus @default(RECEIVED)
+  error          String?
+  createdAt      DateTime         @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model CrmNote {
+  id        String     @id @default(cuid())
+  contactId String
+  contact   CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  authorId  String
+  body      String
+  createdAt DateTime   @default(now())
+
+  @@index([contactId, createdAt])
+}
+
+/// Saved replies staff can insert with one click.
+model CrmCannedReply {
+  id          String   @id @default(cuid())
+  title       String
+  body        String
+  createdById String
+  createdAt   DateTime @default(now())
+}
+
+// ───────────────────────── Knowledge base (AI retrieval) ─────────────────────────
+
+enum KnowledgeKind {
+  /// A recorded-course lesson's text (both languages).
+  LESSON
+  /// A course's public page: description, outcomes, requirements, FAQ.
+  COURSE
+  /// A published blog post.
+  BLOG
+  /// A file a teacher shared with a batch (slides or document in our storage).
+  MATERIAL
+  /// A text an admin wrote for the knowledge base (policies, FAQ, how-tos).
+  ARTICLE
+  /// A file an admin uploaded to the knowledge base.
+  FILE
+}
+
+/// Who may get a chunk back from search.
+enum KnowledgeVisibility {
+  /// Anyone, signed in or not.
+  PUBLIC
+  /// People who can open the course (`courseId`): its students with access, its teachers and authors, admins.
+  COURSE
+  /// Teachers and admins.
+  STAFF
+  /// Admins only.
+  ADMIN
+}
+
+enum KnowledgeStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+/// One thing that is indexed. App content (lessons, courses, blog, materials) is found and kept in step by the sync job;
+/// ARTICLE and FILE are added by admins.
+model KnowledgeSource {
+  id             String              @id @default(cuid())
+  kind           KnowledgeKind
+  /// The id of the lesson, course, post or material it mirrors; null for ARTICLE and FILE.
+  refId          String?
+  title          String
+  courseId       String?
+  visibility     KnowledgeVisibility
+  /// ARTICLE: the text (Markdown).
+  body           String?
+  /// FILE: the stored file's URL (our storage) and its name.
+  fileUrl        String?
+  fileName       String?
+  status         KnowledgeStatus     @default(PENDING)
+  error          String?
+  /// sha256 of the converted text + embedding model: unchanged content is not embedded again.
+  contentHash    String?
+  embeddingModel String?
+  chunkCount     Int                 @default(0)
+  /// When the app content it mirrors last changed (the sync job compares it).
+  sourceUpdatedAt DateTime?
+  indexedAt      DateTime?
+  attempts       Int                 @default(0)
+  createdById    String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  chunks         KnowledgeChunk[]
+
+  @@unique([kind, refId])
+  @@index([status, updatedAt])
+  @@index([courseId])
+}
+
+/// A searchable piece of a source. `embedding` is unit-length REAL[] (cosine = dot product); `tsv` (full-text, `simple`
+/// config so Arabic and English both work) is a generated column added in the migration, as is its GIN index.
+model KnowledgeChunk {
+  id             String              @id @default(cuid())
+  sourceId       String
+  source         KnowledgeSource     @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  ord            Int
+  heading        String              @default("")
+  text           String
+  tokenCount     Int
+  embedding      Float[]             @db.Real
+  embeddingModel String?
+  /// Copied from the source so search can filter without a join.
+  courseId       String?
+  visibility     KnowledgeVisibility
+  /// Generated by the database (see the migration); never written by the app.
+  tsv            Unsupported("tsvector")? @default(dbgenerated("to_tsvector('simple'::regconfig, knowledge_normalize(((COALESCE(heading, ''::text) || ' '::text) || text)))"))
+
+  @@index([sourceId, ord])
+  @@index([tsv], map: "KnowledgeChunk_tsv_idx", type: Gin)
+  @@index([visibility, courseId])
+  @@index([embeddingModel])
+}
+
+// ───────────────────────── AI assistant ─────────────────────────
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  TOOL
+}
+
+enum AiActionStatus {
+  /// Waiting for the user to press Confirm (actions that move money or delete data).
+  PENDING
+  CANCELLED
+  EXECUTED
+  FAILED
+  EXPIRED
+}
+
+/// One assistant conversation, owned by one user.
+model AiThread {
+  id        String      @id @default(cuid())
+  userId    String
+  title     String      @default("")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  messages  AiMessage[]
+  actions   AiAction[]
+
+  @@index([userId, updatedAt])
+}
+
+model AiMessage {
+  id         String        @id @default(cuid())
+  threadId   String
+  thread     AiThread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  role       AiMessageRole
+  content    String        @default("")
+  /// ASSISTANT: tools it called ([{ id, name, arguments }]). TOOL: unused.
+  toolCalls  Json?
+  /// TOOL: the call it answers and the tool's name.
+  toolCallId String?
+  toolName   String?
+  /// ASSISTANT: knowledge-base sources it could cite ([{ n, title, kind, refId }]).
+  citations  Json?
+  model      String?
+  /// Thumbs up (1) / down (-1) from the user; feeds the eval set.
+  rating     Int?
+  createdAt  DateTime      @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+/// An action the assistant prepared that needs the user's confirmation, and what happened to it.
+model AiAction {
+  id        String         @id @default(cuid())
+  threadId  String
+  thread    AiThread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  userId    String
+  tool      String
+  arguments Json
+  /// What will happen, in words the user sees on the Confirm card.
+  summary   String
+  status    AiActionStatus @default(PENDING)
+  result    Json?
+  error     String?
+  expiresAt DateTime
+  decidedAt DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, status])
+}
+
+/// The CRM AI agent's settings (one row, id "default").
+model CrmAgentSettings {
+  id                String   @id @default("default")
+  /// Per channel: OFF, SUGGEST (drafts for staff) or AUTO (replies, hands off when needed). { "WHATSAPP": "AUTO", … }
+  modes             Json     @default("{}")
+  /// Extra guidance from the team (tone, offers, what to avoid).
+  instructions      String   @default("")
+  /// Coupon codes the agent may share; it never makes new ones.
+  allowedCoupons    String[] @default([])
+  /// Words that always hand the conversation to a person (refund, complaint, …), on top of the built-in list.
+  handoffKeywords   String[] @default([])
+  maxRepliesPerHour Int      @default(8)
+  updatedAt         DateTime @updatedAt
+}
+
 // ───────────────────────── Live classroom: polls and AI recap ─────────────────────────
 
 enum ClassPollStatus {

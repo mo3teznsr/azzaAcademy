@@ -18,7 +18,9 @@ import {
   Radio,
   Receipt,
   Settings,
+  Inbox,
   Bot,
+  LibraryBig,
   Tags,
   Users,
   Wallet,
@@ -99,6 +101,7 @@ export const adminNav = (t: Dictionary): NavGroup[] => [
       { href: '/admin/blog', label: t.nav.admin.blog, icon: Newspaper },
       { href: '/admin/testimonials', label: t.nav.admin.testimonials, icon: Quote },
       { href: '/admin/support', label: t.nav.admin.support, icon: LifeBuoy, badge: 'support' },
+      { href: '/admin/crm', label: t.nav.admin.crm, icon: Inbox },
     ],
   },
   {
@@ -119,6 +122,7 @@ export const adminNav = (t: Dictionary): NavGroup[] => [
     items: [
       { href: '/admin/translations', label: t.nav.admin.translations, icon: Languages },
       { href: '/admin/ai', label: t.nav.admin.ai, icon: Bot },
+      { href: '/admin/knowledge', label: t.nav.admin.knowledge, icon: LibraryBig },
       { href: '/admin/settings', label: t.nav.admin.settings, icon: Settings },
     ],
   },

@@ -68,6 +68,29 @@ const envSchema = z.object({
    * unreadable (re-enter them).
    */
   AI_KEYS_ENCRYPTION_KEY: z.string().optional(),
+  /**
+   * The internal document converter (apps/converter, Microsoft MarkItDown) and the shared secret both sides send. Unset =
+   * only text formats are indexed. The same token protects /internal/llm/v1, which the converter calls for OCR.
+   */
+  CONVERTER_URL: z.url().optional().or(z.literal('')),
+  CONVERTER_TOKEN: z.string().min(24).optional().or(z.literal('')),
+
+  /**
+   * Meta (app "Azza Academy") for the CRM inbox: WhatsApp Cloud API, Messenger and Instagram messaging. Each channel is
+   * on only when its values are set. Webhook URL: `${API_URL}/api/webhooks/meta` (verify token below; deliveries are
+   * checked against META_APP_SECRET).
+   */
+  META_APP_ID: z.string().optional(),
+  META_APP_SECRET: z.string().optional(),
+  META_WEBHOOK_VERIFY_TOKEN: z.string().optional(),
+  META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
+  /** Facebook Page (Messenger) and its Page access token; the same token sends Instagram messages for the linked account. */
+  META_PAGE_ID: z.string().optional(),
+  META_PAGE_ACCESS_TOKEN: z.string().optional(),
+  META_INSTAGRAM_ACCOUNT_ID: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_BUSINESS_ACCOUNT_ID: z.string().optional(),
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
 
   /**
    * Adaptive streaming of lesson videos through AWS Elemental MediaConvert (optional; off unless the role ARN is set and

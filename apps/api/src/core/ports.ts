@@ -381,9 +381,25 @@ export interface AppleSignedDataVerifier {
 
 /** A part of an LLM message: text, or an image (https URL or `data:` URL) for vision and OCR. */
 export type LlmContentPart = { type: 'text'; text: string } | { type: 'image'; url: string };
+/** A tool call the model asked for; `arguments` is the parsed JSON object. */
+export interface LlmToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
 export interface LlmMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | LlmContentPart[];
+  /** assistant: the tools it called in this turn. */
+  toolCalls?: LlmToolCall[];
+  /** tool: which call this result answers. */
+  toolCallId?: string;
+}
+/** A tool the model may call; `parameters` is a JSON Schema object. */
+export interface LlmTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
 }
 export interface LlmUsage {
   inputTokens: number;
@@ -395,10 +411,13 @@ export interface LlmChatRequest {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  tools?: LlmTool[];
 }
 export interface LlmChatResult {
   text: string;
   usage: LlmUsage;
+  /** Tools the model wants run before it answers (empty when it answered). */
+  toolCalls?: LlmToolCall[];
 }
 export interface LlmEmbedResult {
   vectors: number[][];
@@ -420,4 +439,50 @@ export interface LlmClientConfig {
 /** Builds a client for a saved credential (the container's `HttpLlmClientFactory`; tests pass fakes). */
 export interface LlmClientFactory {
   create(config: LlmClientConfig): LlmClient;
+}
+
+export type CrmChannel = 'WEBSITE' | 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM';
+export interface CrmAttachment {
+  type: string;
+  url?: string;
+  name?: string;
+}
+/** A message a contact sent us on a channel (parsed from a webhook, or from the website widget). */
+export interface InboundMessage {
+  channel: CrmChannel;
+  externalUserId: string;
+  name: string | null;
+  text: string;
+  externalMessageId: string;
+  attachments: CrmAttachment[];
+  at: Date;
+}
+/** A delivery receipt for a message we sent (WhatsApp `statuses`). */
+export interface StatusUpdate {
+  externalMessageId: string;
+  status: string;
+  error: string | null;
+}
+/** Sends on one channel. Adapters: WhatsApp Cloud API, Page messaging (Messenger/Instagram), website (no-op). */
+export interface MessagingChannel {
+  readonly channel: CrmChannel;
+  readonly configured: boolean;
+  sendText(to: string, text: string): Promise<{ externalId: string | null }>;
+  sendTemplate?(to: string, template: { name: string; language: string; params: string[] }): Promise<{ externalId: string | null }>;
+}
+/** A file turned into Markdown for indexing. */
+export interface ConvertedDocument {
+  markdown: string;
+  /** A title found in the document (e.g. PDF metadata), when there is one. */
+  title: string | null;
+}
+/**
+ * Converts uploaded files (PDF, Office, images, HTML, EPUB…) to Markdown. Adapters: `MarkItDownConverter` (the internal
+ * `apps/converter` service), `PlainTextConverter` (text formats only, when no service is configured), fakes in tests.
+ */
+export interface DocumentConverter {
+  /** `markitdown`, or `plain-text` (then only text formats are accepted). */
+  readonly name: string;
+  accepts(fileName: string, contentType: string): boolean;
+  convert(file: { bytes: Uint8Array; fileName: string; contentType: string }): Promise<ConvertedDocument>;
 }
