@@ -1,6 +1,6 @@
 import type { CancelSessionInput, RescheduleSessionInput } from '@azza/shared';
 import { http, items } from './client';
-import type { AgendaItem, AttendanceReport, ChatMessage, HandQueue, Items, JoinTicket, LiveSession, SessionDetail } from './types';
+import type { AgendaItem, AttendanceReport, ChatMessage, HandQueue, Items, JoinTicket, LiveSession, SessionDetail, WaitingTicket } from './types';
 
 export const sessionsApi = {
   get: (id: string) => http.get<SessionDetail>(`/api/v1/sessions/${id}`),
@@ -10,7 +10,7 @@ export const sessionsApi = {
   reschedule: (id: string, input: RescheduleSessionInput) =>
     http.post<{ requested: boolean; session?: LiveSession }>(`/api/v1/sessions/${id}/reschedule`, input),
   cancel: (id: string, input: Partial<CancelSessionInput> = {}) => http.post<LiveSession>(`/api/v1/sessions/${id}/cancel`, { notifyStudents: true, ...input }),
-  join: (id: string) => http.post<JoinTicket>(`/api/v1/sessions/${id}/join`),
+  join: (id: string) => http.post<JoinTicket | WaitingTicket>(`/api/v1/sessions/${id}/join`),
   start: (id: string) => http.post<LiveSession>(`/api/v1/sessions/${id}/start`),
   end: (id: string) => http.post<LiveSession>(`/api/v1/sessions/${id}/end`),
   mute: (id: string, userId: string) => http.post<unknown>(`/api/v1/sessions/${id}/participants/${userId}/mute`),

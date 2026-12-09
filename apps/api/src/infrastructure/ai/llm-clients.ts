@@ -95,6 +95,19 @@ export class OpenAiCompatibleClient implements LlmClient {
     return { vectors: rows.map((r) => r.embedding as number[]), usage: { inputTokens: body?.usage?.prompt_tokens ?? 0, outputTokens: 0 } };
   }
 
+  async transcribe(req: { model: string; file: { bytes: Uint8Array; fileName: string; contentType: string }; language?: string; signal?: AbortSignal }) {
+    const form = new FormData();
+    form.append('model', req.model);
+    form.append('file', new Blob([req.file.bytes as Uint8Array<ArrayBuffer>], { type: req.file.contentType }), req.file.fileName);
+    if (req.language) form.append('language', req.language);
+    const body = (await call(this.fetchFn, joinUrl(this.config.baseUrl, 'audio/transcriptions'), { method: 'POST', headers: { Authorization: `Bearer ${this.config.apiKey}` }, body: form }, req.signal)) as {
+      text?: unknown;
+      usage?: { input_tokens?: number; output_tokens?: number };
+    } | null;
+    if (typeof body?.text !== 'string') throw new LlmProviderError('The provider returned no transcript', null);
+    return { text: body.text, usage: { inputTokens: body.usage?.input_tokens ?? 0, outputTokens: body.usage?.output_tokens ?? 0 } };
+  }
+
   async listModels(signal?: AbortSignal) {
     // OpenCode lists models outside its OpenAI-compatible path.
     const url = this.config.provider === 'OPENCODE' && /opencode\.ai\/inference\/openai\/v1\/?$/.test(this.config.baseUrl) ? 'https://opencode.ai/inference/v1/models' : joinUrl(this.config.baseUrl, 'models');
@@ -159,6 +172,10 @@ export class AnthropicClient implements LlmClient {
     throw new LlmProviderError('Anthropic has no embeddings API; assign another provider to embeddings', null);
   }
 
+  async transcribe(): Promise<{ text: string; usage: { inputTokens: number; outputTokens: number } }> {
+    throw new LlmProviderError('Anthropic has no speech-to-text API; assign another provider to transcription', null);
+  }
+
   async listModels(signal?: AbortSignal) {
     const body = (await call(this.fetchFn, joinUrl(this.config.baseUrl, 'models?limit=1000'), { method: 'GET', headers: this.headers() }, signal)) as {
       data?: { id?: unknown; display_name?: unknown }[];
@@ -194,6 +211,12 @@ export class FakeLlmClient implements LlmClient {
     const dims = this.opts.dimensions ?? 8;
     const vectors = req.input.map((s) => Array.from({ length: dims }, (_, i) => (s.charCodeAt(i % Math.max(s.length, 1)) || 0) / 255));
     return { vectors, usage: { inputTokens: req.input.join('').length, outputTokens: 0 } };
+  }
+
+  async transcribe(req: { file: { bytes: Uint8Array; fileName: string } }) {
+    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, 500);
+    const text = new TextDecoder().decode(req.file.bytes);
+    return { text, usage: { inputTokens: 0, outputTokens: text.length } };
   }
 
   async listModels() {

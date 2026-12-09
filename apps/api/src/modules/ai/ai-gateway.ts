@@ -57,6 +57,13 @@ export class AiGateway {
     });
   }
 
+  async transcribe(file: { bytes: Uint8Array; fileName: string; contentType: string }, ctx: AiCallContext, language?: string): Promise<AiCallMeta & { text: string }> {
+    return this.run('TRANSCRIPTION', ctx, async (client, model) => {
+      const r = await client.transcribe({ model, file, language });
+      return { usage: r.usage, value: { text: r.text } };
+    });
+  }
+
   async embed(input: string[], ctx: AiCallContext, task: AiTask = 'EMBEDDING'): Promise<AiCallMeta & { vectors: number[][] }> {
     return this.run(task, ctx, async (client, model) => {
       const r = await client.embed({ model, input });

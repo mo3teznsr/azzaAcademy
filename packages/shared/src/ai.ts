@@ -5,7 +5,7 @@ export const AI_PROVIDERS = ['VERCEL', 'OPENROUTER', 'OPENCODE', 'OPENAI', 'ANTH
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 /** What a call is for; each task has one assigned model (plus an optional fallback). */
-export const AI_TASKS = ['CHAT', 'ASSISTANT', 'CRM_REPLY', 'EMBEDDING', 'OCR', 'GRADING'] as const;
+export const AI_TASKS = ['CHAT', 'ASSISTANT', 'CRM_REPLY', 'EMBEDDING', 'OCR', 'GRADING', 'TRANSCRIPTION'] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 /** Default base URLs; CUSTOM has none (the admin enters it). */
@@ -21,6 +21,8 @@ export const AI_PROVIDER_BASE_URLS: Record<AiProvider, string | null> = {
 
 /** Providers without an embeddings API; they can't serve the EMBEDDING task. */
 export const AI_PROVIDERS_WITHOUT_EMBEDDINGS: readonly AiProvider[] = ['ANTHROPIC'];
+/** Providers without a speech-to-text API; they can't serve the TRANSCRIPTION task. */
+export const AI_PROVIDERS_WITHOUT_TRANSCRIPTION: readonly AiProvider[] = ['ANTHROPIC'];
 
 const httpsUrl = z
   .url()

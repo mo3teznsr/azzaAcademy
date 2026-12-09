@@ -7,11 +7,17 @@ import { msUntilUtcHour, type Job } from './jobs/scheduler';
 import { mediaConvertConfigured, resolveCloudFrontSigning, tabbyConfigured, type AppConfig } from './core/config';
 import { fileURLToPath } from 'node:url';
 import type { AppleSignedDataVerifier, Clock, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
+import { AppError } from './core/errors';
 import { HttpLlmClientFactory } from './infrastructure/ai/llm-clients';
 import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-box';
 import { PrismaAiRepository } from './modules/ai/ai.repository';
 import { AiGateway } from './modules/ai/ai-gateway';
 import { AiSettingsService } from './modules/ai/ai-settings.service';
+import { BreakoutStore } from './modules/classroom/breakouts';
+import { ClassroomService } from './modules/classroom/classroom.service';
+import { PrismaPollRepository } from './modules/classroom/poll.repository';
+import { PrismaRecapRepository, RecapService } from './modules/classroom/recap.service';
+import { WhiteboardStore } from './modules/classroom/whiteboard';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -338,10 +344,12 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
   );
 
   const rescheduleRequestRepo = new PrismaRescheduleRequestRepository(db);
+  const sessionsClassroomState = new ClassroomState();
+  const sessionRepo = new PrismaSessionRepository(db);
   const sessions = new SessionService(
-    new PrismaSessionRepository(db),
+    sessionRepo,
     new JoinPolicy(),
-    new ClassroomState(),
+    sessionsClassroomState,
     video,
     realtime,
     notifications,
@@ -351,6 +359,8 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     DemoReviewers.fromCsv(config.DEMO_REVIEWER_EMAILS),
   );
 
+  // Live-class tools (whiteboard, polls, breakouts, locks, waiting room) and the AI class recap; wired into sessions as hooks below.
+  const classroomState = sessionsClassroomState;
   const machine = new EnrollmentStateMachine();
   const lifecycle = new EnrollmentLifecycle(paymentsRepo, machine, notifications, realtime, clock, config.WEB_URL);
   const fx = new FxService(currencies);
@@ -468,7 +478,40 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
   const secretBox = adapters.secretBox ?? createSecretBox(config);
   const aiGateway = new AiGateway(aiRepo, llm, secretBox, clock);
   const ai = new AiSettingsService(aiRepo, llm, secretBox, new PrismaAuditLog(db), aiGateway, clock);
+  const contentService = new ContentService(new PrismaContentRepository(db), access, notifications, clock, adapters.storage);
+  const quizService = new QuizService(new PrismaQuizRepository(db), access, notifications, clock, (userId, courseId) => certificates.issueRecordedIfEligible(userId, courseId));
+  const announcementService = new AnnouncementService(new PrismaAnnouncementRepository(db), access, notifications, config.WEB_URL);
+  const classroom = new ClassroomService(
+    sessions,
+    classroomState,
+    new WhiteboardStore(),
+    new BreakoutStore(),
+    new PrismaPollRepository(db),
+    video,
+    realtime,
+    clock,
+    adapters.storage,
+    (batchId, sessionId, title, url, teacherId) => contentService.addMaterial(batchId, { sessionId, title, url, kind: 'FILE' }, { id: teacherId, role: 'TEACHER' }),
+  );
+  const recaps = new RecapService(
+    new PrismaRecapRepository(db, (id) => sessionRepo.findCore(id)),
+    aiGateway,
+    {
+      postAnnouncement: (batchId, input, teacherId) => announcementService.postToBatch(batchId, input, { id: teacherId, role: 'TEACHER' }) as Promise<{ id: string }>,
+      createQuiz: (batchId, input, teacherId) => quizService.create(batchId, input, { id: teacherId, role: 'TEACHER' }) as Promise<{ id: string }>,
+      fetchAudio: async (url) => {
+        const res = await fetch(url, { signal: AbortSignal.timeout(120_000) });
+        if (!res.ok) throw new AppError(`Could not download the recording (${res.status})`, 502, 'RECAP_DOWNLOAD_FAILED');
+        return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get('content-type') ?? 'audio/ogg' };
+      },
+    },
+    notifications,
+    clock,
+  );
+  sessions.setHooks({ onEnded: (s) => classroom.onEnded(s), onAudioRecording: (s, url) => recaps.onAudioRecording(s, url) });
   const services = {
+    classroom,
+    recaps,
     ai,
     aiGateway,
     settings,
@@ -516,15 +559,15 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     referrals,
     reconciliation: new ReconciliationService(new PrismaReconciliationRepository(db), finance, subscriptions, new PrismaAuditLog(db), clock),
     teachers: new TeacherService(new PrismaTeacherRepository(db)),
-    content: new ContentService(new PrismaContentRepository(db), access, notifications, clock, adapters.storage),
+    content: contentService,
     lessons,
     progress,
     lessonQa: new LessonQaService(new PrismaLessonQaRepository(db), lessons, notifications, clock, config.WEB_URL),
     courseAnalytics: new CourseAnalyticsService(new PrismaCourseAnalyticsRepository(db), lessons, clock),
     lessonStreaming,
-    quizzes: new QuizService(new PrismaQuizRepository(db), access, notifications, clock, (userId, courseId) => certificates.issueRecordedIfEligible(userId, courseId)),
+    quizzes: quizService,
     courseMedia: new CourseMediaService(adapters.storage),
-    announcements: new AnnouncementService(new PrismaAnnouncementRepository(db), access, notifications, config.WEB_URL),
+    announcements: announcementService,
     conversations: new ConversationService(new PrismaConversationRepository(db), realtime, notifications, clock),
     support: new SupportService(new PrismaSupportRepository(db), notifications, clock, config.WEB_URL),
     admin: new AdminService(new PrismaAdminRepository(db), new BetterAuthUserProvisioner(auth, invites, config.WEB_URL), video, clock),
@@ -574,6 +617,11 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
       : []),
     // Provider payouts still in flight (webhooks can be lost). A no-op without a payout provider.
     { name: 'poll-provider-payouts', everyMs: 15 * 60_000, run: () => payoutDispatch.poll() },
+    // AI class recaps from the audio recordings (a no-op until Transcription and General chat models are set).
+    { name: 'session-recaps', everyMs: 5 * 60_000, run: async () => {
+      const r = await recaps.processPending(2);
+      return r.ready + r.skipped + r.failed ? r : null;
+    } },
     { name: 'release-matured-earnings', everyMs: 60 * 60_000, run: async () => ({ released: await payouts.releaseMatured() }) },
   ];
 

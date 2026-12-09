@@ -1,5 +1,6 @@
 import {
   AI_PROVIDERS_WITHOUT_EMBEDDINGS,
+  AI_PROVIDERS_WITHOUT_TRANSCRIPTION,
   type AiAdminView,
   type AiAssignmentInput,
   type AiAssignmentView,
@@ -134,6 +135,11 @@ export class AiSettingsService {
     if (task === 'EMBEDDING') {
       for (const c of [primary, fallback]) {
         if (c && AI_PROVIDERS_WITHOUT_EMBEDDINGS.includes(c.provider)) throw new BusinessRuleError(`${c.label} can't create embeddings; pick another provider`, 'AI_NO_EMBEDDINGS');
+      }
+    }
+    if (task === 'TRANSCRIPTION') {
+      for (const c of [primary, fallback]) {
+        if (c && AI_PROVIDERS_WITHOUT_TRANSCRIPTION.includes(c.provider)) throw new BusinessRuleError(`${c.label} can't transcribe audio; pick another provider`, 'AI_NO_TRANSCRIPTION');
       }
     }
     const before = await this.repo.getAssignment(task);

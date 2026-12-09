@@ -2,10 +2,15 @@ import {
   AccessToken,
   EgressClient,
   EncodedFileOutput,
+  EncodedFileType,
   RoomServiceClient,
+  TrackSource,
   WebhookReceiver,
 } from 'livekit-server-sdk';
-import type { RoomInfo, VideoGrant, VideoProvider, VideoWebhookEvent } from '../../core/ports';
+import type { PublishSource, RoomInfo, RoomParticipant, VideoGrant, VideoProvider, VideoWebhookEvent } from '../../core/ports';
+
+const SOURCES: Record<PublishSource, TrackSource> = { microphone: TrackSource.MICROPHONE, camera: TrackSource.CAMERA, screen: TrackSource.SCREEN_SHARE };
+const toSources = (list: PublishSource[]) => list.flatMap((s) => (s === 'screen' ? [SOURCES.screen, TrackSource.SCREEN_SHARE_AUDIO] : [SOURCES[s]]));
 
 export class LiveKitVideoProvider implements VideoProvider {
   private readonly rooms: RoomServiceClient;
@@ -39,6 +44,7 @@ export class LiveKitVideoProvider implements VideoProvider {
       roomAdmin: grant.isHost,
       roomRecord: grant.isHost,
       hidden: grant.hidden ?? false,
+      ...(grant.publishSources && { canPublish: grant.publishSources.length > 0, canPublishSources: toSources(grant.publishSources) }),
     });
     return token.toJwt();
   }
@@ -82,6 +88,29 @@ export class LiveKitVideoProvider implements VideoProvider {
     await this.rooms.updateParticipant(roomName, identity, undefined, { canPublish, canSubscribe: true, canPublishData: true });
   }
 
+  async setPublishSources(roomName: string, identity: string, sources: PublishSource[]) {
+    await this.rooms.updateParticipant(roomName, identity, undefined, { canPublish: sources.length > 0, canPublishSources: toSources(sources), canSubscribe: true, canPublishData: true });
+  }
+
+  async listParticipants(roomName: string): Promise<RoomParticipant[]> {
+    const list = await this.rooms.listParticipants(roomName);
+    return list.map((p) => {
+      let role: string | null = null;
+      try {
+        role = (JSON.parse(p.metadata || '{}') as { role?: string }).role ?? null;
+      } catch {
+        role = null;
+      }
+      return { identity: p.identity, name: p.name || p.identity, role };
+    });
+  }
+
+  async startAudioRecording(roomName: string) {
+    const output = new EncodedFileOutput({ fileType: EncodedFileType.OGG, filepath: `recordings/${roomName}/audio-{time}.ogg` });
+    const info = await this.egress.startRoomCompositeEgress(roomName, { file: output }, { audioOnly: true });
+    return { egressId: info.egressId };
+  }
+
   async startRecording(roomName: string) {
     const output = new EncodedFileOutput({ filepath: `recordings/${roomName}/{time}.mp4` });
     const info = await this.egress.startRoomCompositeEgress(roomName, { file: output }, { layout: 'speaker' });
@@ -119,8 +148,15 @@ export class DisabledVideoProvider implements VideoProvider {
   async muteParticipant() {}
   async removeParticipant() {}
   async setCanPublish() {}
+  async setPublishSources() {}
+  async listParticipants() {
+    return [];
+  }
   async startRecording(roomName: string) {
     return { egressId: `dev-egress-${roomName}` };
+  }
+  async startAudioRecording(roomName: string) {
+    return { egressId: `dev-audio-${roomName}` };
   }
   async stopRecording() {}
   async parseWebhook(rawBody: string): Promise<VideoWebhookEvent> {

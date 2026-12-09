@@ -12,6 +12,7 @@ const coreSelect = {
   hostId: true,
   roomName: true,
   egressId: true,
+  audioEgressId: true,
   movedFrom: true,
   startedAt: true,
   endedAt: true,
@@ -41,6 +42,7 @@ export interface SessionUpdate {
   startedAt?: Date;
   endedAt?: Date;
   egressId?: string | null;
+  audioEgressId?: string | null;
   recordingUrl?: string;
 }
 
@@ -57,6 +59,10 @@ export class PrismaSessionRepository {
 
   findByEgressId(egressId: string) {
     return this.db.liveSession.findFirst({ where: { egressId }, select: coreSelect });
+  }
+
+  findByAudioEgressId(audioEgressId: string) {
+    return this.db.liveSession.findFirst({ where: { audioEgressId }, select: coreSelect });
   }
 
   findDetail(id: string) {

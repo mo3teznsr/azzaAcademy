@@ -31,6 +31,13 @@ export interface RescheduleRequestLog {
   ): Promise<{ id: string }>;
 }
 
+/** Optional listeners for the live-classroom module (whiteboard snapshot, breakouts, AI recap). */
+export interface SessionHooks {
+  onEnded?(session: SessionCore): Promise<unknown>;
+  /** The audio-only recording finished uploading. */
+  onAudioRecording?(session: SessionCore, url: string): Promise<unknown>;
+}
+
 /** Called when a session is delivered (ENDED). Implemented by the payouts module (DIP). */
 export interface EarningsAccrual {
   accrueForSession(sessionId: string): Promise<unknown>;
@@ -50,7 +57,32 @@ export class SessionService {
     private readonly clock: Clock,
     private readonly requests: RescheduleRequestLog,
     private readonly demo: DemoReviewers = DemoReviewers.none(),
+    private hooks: SessionHooks = {},
   ) {}
+
+  /** Wired after construction: the classroom module needs this service too. */
+  setHooks(hooks: SessionHooks) {
+    this.hooks = hooks;
+  }
+
+  /** The session and the user's classroom role (host, student, observer), or 403. Used by the classroom module. */
+  async access(sessionId: string, user: { id: string; role: Role }, allowed: ClassroomRole[] = ['host', 'student', 'observer']) {
+    const s = await this.load(sessionId);
+    const role = await this.requireRole(s, user, allowed);
+    return { session: s, role };
+  }
+
+  /** Who to tell about host-only events (waiting list): the session's host and the batch teacher. */
+  hostIdsOf(s: SessionCore): string[] {
+    return [...new Set([s.hostId, s.batch.teacherId].filter((v): v is string => !!v))];
+  }
+
+  /** What a student may publish now: nothing until given the floor; then mic (unless mics are locked) and camera (unless cameras are locked). */
+  studentSources(sessionId: string, userId: string): ('microphone' | 'camera')[] {
+    if (!this.classroom.canSpeak(sessionId, userId)) return [];
+    const locks = this.classroom.locksOf(sessionId);
+    return [...(locks.mics ? [] : ['microphone' as const]), ...(locks.cams ? [] : ['camera' as const])];
+  }
 
   private isDemo(user: { email?: string }) {
     return this.demo.isDemo(user.email);
@@ -270,18 +302,28 @@ export class SessionService {
       });
       return { serverUrl: this.video.serverUrl, token, roomName, role: decision.role, canPublish: decision.canPublish, sessionStatus: 'LIVE' as const };
     }
+    // Waiting room: students wait until the host admits them (hosts and observers never wait).
+    if (decision.role === 'student' && this.classroom.isWaitingRoom(id) && !this.classroom.isAdmitted(id, user.id)) {
+      const list = this.classroom.wait(id, user, this.clock.now());
+      for (const hostId of this.hostIdsOf(s)) {
+        this.realtime.toUser(hostId, SOCKET_EVENTS.WAITING_LIST, { sessionId: id, waiting: list.map((w) => ({ userId: w.userId, name: w.name, since: w.since.toISOString() })) });
+      }
+      return { waiting: true as const, role: decision.role, sessionStatus: s.status };
+    }
+    const sources = decision.role === 'student' ? this.studentSources(id, user.id) : undefined;
     await this.video.ensureRoom(s.roomName, { emptyTimeoutSec: 10 * 60, maxParticipants: s.batch.capacity + 10 });
     const token = await this.video.createJoinToken({
       roomName: s.roomName,
       identity: user.id,
       name: user.name,
-      canPublish: decision.canPublish,
+      canPublish: sources ? sources.length > 0 : decision.canPublish,
       canPublishData: decision.canPublishData,
       isHost: decision.isHost,
       hidden: decision.hidden,
       metadata: JSON.stringify({ role: decision.role, userRole: user.role }),
+      ...(sources && { publishSources: sources }),
     });
-    return { serverUrl: this.video.serverUrl, token, roomName: s.roomName, role: decision.role, canPublish: decision.canPublish, sessionStatus: s.status };
+    return { serverUrl: this.video.serverUrl, token, roomName: s.roomName, role: decision.role, canPublish: sources ? sources.length > 0 : decision.canPublish, sessionStatus: s.status };
   }
 
   async start(id: string, user: Actor) {
@@ -309,7 +351,14 @@ export class SessionService {
         })
         .catch(() => undefined);
     }
-    const updated = await this.repo.update(id, { status: 'LIVE', startedAt: now, egressId });
+    // A small audio-only recording for the AI recap; the class goes ahead without it.
+    let audioEgressId: string | null = null;
+    try {
+      audioEgressId = (await this.video.startAudioRecording(s.roomName)).egressId;
+    } catch (err) {
+      console.error(`[session] audio recording failed to start for ${s.roomName}`, err);
+    }
+    const updated = await this.repo.update(id, { status: 'LIVE', startedAt: now, egressId, audioEgressId });
     if (s.batch.status === 'ENROLLING' || s.batch.status === 'FULL') await this.repo.setBatchStatus(s.batchId, 'RUNNING');
     this.broadcastStatus(id, 'LIVE', { startedAt: now });
 
@@ -329,6 +378,7 @@ export class SessionService {
     if (s.status === 'ENDED') return s;
     if (s.status !== 'LIVE') throw new BusinessRuleError('Only a live session can be ended', 'INVALID_TRANSITION');
     if (s.egressId) await this.video.stopRecording(s.egressId).catch((err) => console.error('[session] stop recording', err));
+    if (s.audioEgressId) await this.video.stopRecording(s.audioEgressId).catch((err) => console.error('[session] stop audio recording', err));
     await this.video.closeRoom(s.roomName).catch((err) => console.error('[session] close room', err));
     return this.markEnded(s, this.clock.now());
   }
@@ -340,6 +390,7 @@ export class SessionService {
     await this.repo.closeAllAttendance(s.id, at);
     this.classroom.clear(s.id);
     this.broadcastStatus(s.id, 'ENDED', { startedAt: s.startedAt ?? undefined, endedAt: at });
+    await this.hooks.onEnded?.(s).catch((err) => console.error('[session] end hook failed', err));
     await this.earnings.accrueForSession(s.id);
     if ((await this.repo.remainingSessions(s.batchId)) === 0 && s.batch.status === 'RUNNING') {
       await this.repo.setBatchStatus(s.batchId, 'COMPLETED');
@@ -363,11 +414,13 @@ export class SessionService {
         this.classroom.lower(id, targetUserId);
         await this.video.removeParticipant(s.roomName, targetUserId);
         break;
-      case 'allow-speak':
+      case 'allow-speak': {
+        if (this.classroom.locksOf(id).mics && this.classroom.locksOf(id).cams) throw new BusinessRuleError('Microphones and cameras are locked', 'CLASS_LOCKED');
         this.classroom.allowSpeak(id, targetUserId);
         this.classroom.lower(id, targetUserId);
-        await this.video.setCanPublish(s.roomName, targetUserId, true);
+        await this.video.setPublishSources(s.roomName, targetUserId, this.studentSources(id, targetUserId));
         break;
+      }
     }
     this.broadcastHands(id);
     return { ok: true, action, userId: targetUserId };
@@ -478,6 +531,12 @@ export class SessionService {
         return { handled: true };
       }
       case 'egress_ended': {
+        // The audio-only recording feeds the AI recap; it never notifies anyone itself.
+        const audio = evt.egressId ? await this.repo.findByAudioEgressId?.(evt.egressId) : null;
+        if (audio) {
+          if (evt.fileUrl) await this.hooks.onAudioRecording?.(audio, evt.fileUrl);
+          return { handled: !!evt.fileUrl };
+        }
         const s = evt.egressId ? await this.repo.findByEgressId(evt.egressId) : null;
         if (!s || !evt.fileUrl) return { handled: false };
         await this.repo.update(s.id, { recordingUrl: evt.fileUrl });

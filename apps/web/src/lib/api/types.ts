@@ -435,6 +435,15 @@ export interface JoinTicket {
   sessionStatus: SessionStatus;
 }
 
+/** The host has a waiting room on: the student waits for `waiting:admitted`, then joins again. */
+export interface WaitingTicket {
+  waiting: true;
+  role: ClassroomRole;
+  sessionStatus: SessionStatus;
+}
+
+export const isWaitingTicket = (t: JoinTicket | WaitingTicket): t is WaitingTicket => 'waiting' in t && t.waiting === true;
+
 export interface ChatMessage {
   id: string;
   sessionId: string;
