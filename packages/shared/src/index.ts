@@ -19,3 +19,5 @@ export * from './progress';
 export * from './blog';
 export * from './ai';
 export * from './crm';
+export * from './knowledge';
+export * from './assistant';

@@ -32,6 +32,9 @@ import { calendarFeedRoutes } from './modules/me/calendar.routes';
 import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/settings.routes';
 import { adminAiRoutes } from './modules/ai/ai.routes';
 import { adminCrmRoutes, crmWidgetRoutes, metaWebhookRoutes } from './modules/crm/crm.routes';
+import { internalLlmRoutes } from './modules/ai/internal-llm.routes';
+import { adminKnowledgeRoutes } from './modules/knowledge/knowledge.routes';
+import { assistantRoutes } from './modules/assistant/assistant.routes';
 import { adminCurrencyRoutes, currencyRoutes } from './modules/currencies/currency.routes';
 import { adminReportRoutes } from './modules/reports/report.routes';
 import { statsRoutes } from './modules/stats/stats.routes';
@@ -95,6 +98,8 @@ export function createApp(container: Container) {
   app.route('/api/webhooks/meta', metaWebhookRoutes(services.crm, { appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN }));
   // Website chat widget: public, token per visitor.
   app.route('/api/v1/crm/widget', crmWidgetRoutes(services.crm, config.CLIENT_IP_HEADER));
+  // Internal OpenAI-compatible endpoint for the document converter's OCR (token auth; absent without CONVERTER_TOKEN).
+  if (config.CONVERTER_TOKEN) app.route('/internal/llm/v1', internalLlmRoutes(services.aiGateway, config.CONVERTER_TOKEN));
   // Public, token-signed ICS feed (calendar apps send no cookies).
   app.route('/api/calendar', calendarFeedRoutes(services.calendar));
   app.use('/api/*', sessionMiddleware(auth));
@@ -141,7 +146,9 @@ export function createApp(container: Container) {
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
     .route('/admin/crm', adminCrmRoutes(services.crm))
+    .route('/assistant', assistantRoutes(services.assistant))
     .route('/admin/ai', adminAiRoutes(services.ai))
+    .route('/admin/knowledge', adminKnowledgeRoutes({ service: services.knowledge, storage: adapters.storage, findUser: services.findKnowledgeUser }))
     .route('/admin', adminSettingsRoutes(services.settings, services.siteSettings))
     .route('/admin', adminCurrencyRoutes(services.currencies))
     .route('/admin', adminCategoryImageRoutes(services.categories))

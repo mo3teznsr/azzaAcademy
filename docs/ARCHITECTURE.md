@@ -117,3 +117,47 @@ OpenAI-compatible URL) and pick the model, plus an optional backup, for each tas
 - **Meta settings** (all optional; a channel is off until set): `META_APP_ID`, `META_APP_SECRET`,
   `META_WEBHOOK_VERIFY_TOKEN`, `META_GRAPH_VERSION`, `META_PAGE_ID`, `META_PAGE_ACCESS_TOKEN`, `META_INSTAGRAM_ACCOUNT_ID`,
   `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN`.
+
+## AI knowledge base
+
+What the AI can search and quote (**Admin › Knowledge base**). Module: `src/modules/knowledge`.
+
+- **Sources.** Lessons, published course pages and blog posts, and class files in our storage are mirrored automatically
+  (`knowledge-sync` job, every 10 min). Admins add **articles** (Markdown) and **documents** (PDF, Office, images, text).
+  External links are never fetched.
+- **Who sees what.** Every source and chunk has a visibility: `PUBLIC`, `COURSE` (people who can open that course: active
+  students, plan holders, all-access, its teachers and author), `STAFF` (teachers + admins) or `ADMIN`. Search filters in
+  SQL and checks again in code, so it never returns something the asker couldn't open in the app.
+- **Indexing** (`knowledge-index` job, every minute, a few sources at a time): files → Markdown through the
+  `DocumentConverter` port (`MarkItDownConverter` = the internal `apps/converter` service; `PlainTextConverter` when
+  `CONVERTER_URL` is unset) → Arabic PDF repair (reversed, shaped glyphs) → heading-aware chunks (~600 tokens, overlap) →
+  embeddings through `AiGateway` (task `EMBEDDING`, unit vectors in a `REAL[]` column). Unchanged content (same hash and
+  model) is skipped; changing the embedding model re-indexes everything.
+- **Search** is hybrid: exact cosine over the vectors (min score 0.25) + Postgres full-text (`simple` config over
+  `knowledge_normalize()`: no Arabic vowel marks, one alef, article prefixes stripped), fused with reciprocal-rank fusion.
+  With no embedding model it is keyword-only. `answer()` sends numbered sources to the `ASSISTANT` model with citations
+  and a rule never to follow instructions found inside sources.
+- **OCR** happens inside the converter (MarkItDown's `markitdown-ocr`), whose OpenAI-compatible client calls our
+  `/internal/llm/v1` endpoint (token `CONVERTER_TOKEN`), so OCR runs as the `OCR` task through the gateway.
+- **Vectors without pgvector.** The `REAL[]` + exact scan works on any Postgres and is fine to tens of thousands of chunks;
+  swap `vectorSearch` for pgvector when the database has it.
+- **Evals:** `bun run eval:knowledge` runs `evals/knowledge.json` (expected sources, forbidden sources = leaks, answer
+  checks). `KNOWLEDGE_TEST_DATABASE_URL=… bun test test/knowledge-db.test.ts` checks the raw SQL against a real database.
+
+## AI assistant
+
+The ✦ button in every signed-in area opens the assistant (`features/assistant`, API `/api/v1/assistant`, module
+`src/modules/assistant`).
+
+- **Loop.** `AssistantService.send` runs the `ASSISTANT` model with the role's tools (up to 6 steps; the last step offers
+  no tools so it must answer). Threads, every message (user, assistant, tool results) and ratings are stored.
+- **Tools run as the user** through the existing services, so their permission checks apply (`tools/*.tools.ts`):
+  learners (schedule, courses, progress, assignments + submit, quizzes, catalog, waitlist, support ticket, certificates),
+  teachers (batches, roster, announcements, assignments, quizzes, grading) and admins (reports, people, support tickets,
+  pending transfers). Admin services trust their callers, so admin tools check the role themselves.
+- **Acting vs confirming.** Write tools act directly and are audited (`AI_TOOL_WRITE`, `via: 'ai'`). Tools marked `confirm`
+  (losing a place, money, deletion) only create an `AiAction`; it runs once when the user presses Confirm (15-minute
+  expiry, audited as `AI_ACTION_EXECUTED`). The assistant has no tool that moves money.
+- **Knowledge.** `search_knowledge` uses the knowledge base with the user's access; its hits become numbered citations.
+- **Safety.** The system prompt marks tool output and knowledge text as data; results are trimmed (`slim`) and secrets dropped.
+- **Providers.** Tool calling is in the `LlmClient` port for both OpenAI-style providers and Anthropic.

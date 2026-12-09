@@ -159,7 +159,7 @@ describe('HTTP clients', () => {
     const f = fakeFetch(() => ({ body: { choices: [{ message: { content: 'hi' } }], usage: { prompt_tokens: 12, completion_tokens: 3 } } }));
     const client = new OpenAiCompatibleClient({ provider: 'VERCEL', apiKey: 'vk-1', baseUrl: 'https://ai-gateway.vercel.sh/v1/' }, f.fn);
     const r = await client.chat({ model: 'openai/gpt-5', messages: [{ role: 'user', content: [{ type: 'text', text: 'read' }, { type: 'image', url: 'data:image/png;base64,AAA' }] }], maxTokens: 50 });
-    expect(r).toEqual({ text: 'hi', usage: { inputTokens: 12, outputTokens: 3 } });
+    expect(r).toEqual({ text: 'hi', toolCalls: [], usage: { inputTokens: 12, outputTokens: 3 } });
     expect(f.calls[0]!.url).toBe('https://ai-gateway.vercel.sh/v1/chat/completions');
     expect((f.calls[0]!.init.headers as Record<string, string>).Authorization).toBe('Bearer vk-1');
     expect(f.calls[0]!.body).toEqual({

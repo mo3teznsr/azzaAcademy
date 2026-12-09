@@ -30,7 +30,11 @@ function useAiError() {
   const { t } = useI18n();
   return (e: unknown) => {
     const codes = t.admin.aiPage.errors as Record<string, string>;
-    if (e instanceof ApiError && e.code in codes) return codes[e.code]!;
+    if (e instanceof ApiError && e.code in codes) {
+      // The provider's own reason (rate limit, bad key, unknown model) is what an admin needs to act on.
+      const detail = (e.details as { detail?: unknown } | undefined)?.detail;
+      return typeof detail === 'string' ? `${codes[e.code]} ${detail}` : codes[e.code]!;
+    }
     return e instanceof Error ? e.message : String(e);
   };
 }

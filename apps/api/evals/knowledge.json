@@ -1,0 +1,17 @@
+{
+  "description": "Golden questions for the AI knowledge base. `as`: admin, public (signed out) or a user's email. `expect`: source titles that must be in the top results. `forbid`: titles that must never come back for this user (a leak fails the whole run). `answer` checks run only when an ASSISTANT model is set. Based on the seed data (bun run db:seed); add cases for real content as it grows, including Arabic PDFs (digital and scanned).",
+  "minPassRate": 0.8,
+  "topK": 5,
+  "cases": [
+    { "id": "excel-pivot-admin", "as": "admin", "query": "How do I summarise a list by category in Excel?", "expect": ["Pivot tables in five minutes"] },
+    { "id": "excel-sum", "as": "admin", "query": "What do SUM, AVERAGE and IF do?", "expect": ["Everyday formulas"], "answer": { "mustInclude": ["SUM"] } },
+    { "id": "excel-ribbon", "as": "admin", "query": "Where are the ribbon, cells and sheets?", "expect": ["The Excel workspace"] },
+    { "id": "public-watercolour", "as": "public", "query": "Do you have a watercolour course with loose botanicals?", "expect": ["Watercolour L1"] },
+    { "id": "public-arabic-course", "as": "public", "query": "العربية المحكية للمحادثات اليومية", "expect": ["Spoken Arabic A1"] },
+    { "id": "public-python", "as": "public", "query": "pandas plotting dataset project", "expect": ["Python for Data L2"] },
+    { "id": "public-no-lessons", "as": "public", "query": "Summarise a list by category with pivot tables", "forbid": ["Pivot tables in five minutes"] },
+    { "id": "student-no-other-course", "as": "sara@azza.test", "query": "pivot tables summarise a list by category", "forbid": ["Pivot tables in five minutes", "Everyday formulas"] },
+    { "id": "student-sees-public", "as": "sara@azza.test", "query": "Self-paced Excel formulas and quick summaries", "expect": ["Excel for Everyday Work"] },
+    { "id": "nonsense", "as": "admin", "query": "zxqv blorptastic quantum giraffe", "expect": [], "answer": { "mustInclude": ["couldn"] } }
+  ]
+}

@@ -1,4 +1,4 @@
-import type { LlmChatRequest, LlmChatResult, LlmClient, LlmClientConfig, LlmClientFactory, LlmEmbedResult, LlmMessage } from '../../core/ports';
+import type { LlmChatRequest, LlmChatResult, LlmClient, LlmClientConfig, LlmClientFactory, LlmEmbedResult, LlmMessage, LlmToolCall } from '../../core/ports';
 
 /** A provider answered with an error; `message` is safe to show an admin (never contains the key). */
 export class LlmProviderError extends Error {
@@ -46,6 +46,28 @@ const toOpenAiContent = (m: LlmMessage) =>
     ? m.content
     : m.content.map((p) => (p.type === 'text' ? { type: 'text', text: p.text } : { type: 'image_url', image_url: { url: p.url } }));
 
+const textOf = (m: LlmMessage) => (typeof m.content === 'string' ? m.content : m.content.map((p) => (p.type === 'text' ? p.text : '')).join(''));
+
+/** Tool arguments arrive as a JSON string (OpenAI) or object (Anthropic); bad JSON becomes {} so the tool's own validation answers. */
+function parseArgs(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+function toOpenAiMessage(m: LlmMessage) {
+  if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId, content: textOf(m) };
+  if (m.role === 'assistant' && m.toolCalls?.length) {
+    return { role: 'assistant', content: textOf(m) || null, tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.arguments) } })) };
+  }
+  return { role: m.role, content: toOpenAiContent(m) };
+}
+
 const OPENAI_COMPATIBLE_APIS = ['chat-completions', 'embeddings'];
 
 /** OpenAI Chat Completions, embeddings and model list — Vercel AI Gateway, OpenRouter, OpenCode, OpenAI, Gemini, custom. */
@@ -71,16 +93,24 @@ export class OpenAiCompatibleClient implements LlmClient {
         headers: this.headers(),
         body: JSON.stringify({
           model: req.model,
-          messages: req.messages.map((m) => ({ role: m.role, content: toOpenAiContent(m) })),
+          messages: req.messages.map(toOpenAiMessage),
+          ...(req.tools?.length && { tools: req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })) }),
           ...(req.temperature !== undefined && { temperature: req.temperature }),
           ...(req.maxTokens !== undefined && { max_tokens: req.maxTokens }),
         }),
       },
       req.signal,
-    )) as { choices?: { message?: { content?: unknown } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } } | null;
-    const content = body?.choices?.[0]?.message?.content;
+    )) as {
+      choices?: { message?: { content?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    } | null;
+    const message = body?.choices?.[0]?.message;
+    const content = message?.content;
     const text = typeof content === 'string' ? content : Array.isArray(content) ? content.map((p) => (p as { text?: string }).text ?? '').join('') : '';
-    return { text, usage: { inputTokens: body?.usage?.prompt_tokens ?? 0, outputTokens: body?.usage?.completion_tokens ?? 0 } };
+    const toolCalls: LlmToolCall[] = (message?.tool_calls ?? [])
+      .filter((c) => c.function?.name)
+      .map((c, i) => ({ id: c.id ?? `call_${i}`, name: c.function!.name!, arguments: parseArgs(c.function!.arguments) }));
+    return { text, toolCalls, usage: { inputTokens: body?.usage?.prompt_tokens ?? 0, outputTokens: body?.usage?.completion_tokens ?? 0 } };
   }
 
   async embed(req: { model: string; input: string[]; signal?: AbortSignal }): Promise<LlmEmbedResult> {
@@ -122,19 +152,32 @@ export class AnthropicClient implements LlmClient {
 
   async chat(req: LlmChatRequest): Promise<LlmChatResult> {
     const system = req.messages.filter((m) => m.role === 'system').map((m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => (p.type === 'text' ? p.text : '')).join(''))).join('\n\n');
-    const messages = req.messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({
-        role: m.role,
-        content:
-          typeof m.content === 'string'
-            ? m.content
-            : m.content.map((p) => {
-                if (p.type === 'text') return { type: 'text', text: p.text };
-                const data = /^data:([^;]+);base64,(.*)$/.exec(p.url);
-                return data ? { type: 'image', source: { type: 'base64', media_type: data[1], data: data[2] } } : { type: 'image', source: { type: 'url', url: p.url } };
-              }),
-      }));
+    const parts = (m: LlmMessage) =>
+      typeof m.content === 'string'
+        ? m.content
+        : m.content.map((p) => {
+            if (p.type === 'text') return { type: 'text', text: p.text };
+            const data = /^data:([^;]+);base64,(.*)$/.exec(p.url);
+            return data ? { type: 'image', source: { type: 'base64', media_type: data[1], data: data[2] } } : { type: 'image', source: { type: 'url', url: p.url } };
+          });
+    // Tool results go back as tool_result blocks in a user turn; consecutive results share one turn.
+    const messages: { role: 'user' | 'assistant'; content: unknown }[] = [];
+    for (const m of req.messages) {
+      if (m.role === 'system') continue;
+      if (m.role === 'tool') {
+        const block = { type: 'tool_result', tool_use_id: m.toolCallId, content: textOf(m) };
+        const last = messages.at(-1);
+        if (last?.role === 'user' && Array.isArray(last.content) && (last.content as { type?: string }[]).every((b) => b.type === 'tool_result')) (last.content as unknown[]).push(block);
+        else messages.push({ role: 'user', content: [block] });
+        continue;
+      }
+      if (m.role === 'assistant' && m.toolCalls?.length) {
+        const text = textOf(m);
+        messages.push({ role: 'assistant', content: [...(text ? [{ type: 'text', text }] : []), ...m.toolCalls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.arguments }))] });
+        continue;
+      }
+      messages.push({ role: m.role, content: parts(m) });
+    }
     const body = (await call(
       this.fetchFn,
       joinUrl(this.config.baseUrl, 'messages'),
@@ -146,13 +189,16 @@ export class AnthropicClient implements LlmClient {
           max_tokens: req.maxTokens ?? 1024,
           messages,
           ...(system && { system }),
+          ...(req.tools?.length && { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) }),
           ...(req.temperature !== undefined && { temperature: req.temperature }),
         }),
       },
       req.signal,
-    )) as { content?: { type?: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } } | null;
-    const text = (body?.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
-    return { text, usage: { inputTokens: body?.usage?.input_tokens ?? 0, outputTokens: body?.usage?.output_tokens ?? 0 } };
+    )) as { content?: { type?: string; text?: string; id?: string; name?: string; input?: unknown }[]; usage?: { input_tokens?: number; output_tokens?: number } } | null;
+    const blocks = body?.content ?? [];
+    const text = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+    const toolCalls: LlmToolCall[] = blocks.filter((b) => b.type === 'tool_use' && b.name).map((b, i) => ({ id: b.id ?? `toolu_${i}`, name: b.name!, arguments: parseArgs(b.input) }));
+    return { text, toolCalls, usage: { inputTokens: body?.usage?.input_tokens ?? 0, outputTokens: body?.usage?.output_tokens ?? 0 } };
   }
 
   async embed(): Promise<LlmEmbedResult> {

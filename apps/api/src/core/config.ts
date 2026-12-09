@@ -68,6 +68,12 @@ const envSchema = z.object({
    * unreadable (re-enter them).
    */
   AI_KEYS_ENCRYPTION_KEY: z.string().optional(),
+  /**
+   * The internal document converter (apps/converter, Microsoft MarkItDown) and the shared secret both sides send. Unset =
+   * only text formats are indexed. The same token protects /internal/llm/v1, which the converter calls for OCR.
+   */
+  CONVERTER_URL: z.url().optional().or(z.literal('')),
+  CONVERTER_TOKEN: z.string().min(24).optional().or(z.literal('')),
 
   /**
    * Meta (app "Azza Academy") for the CRM inbox: WhatsApp Cloud API, Messenger and Instagram messaging. Each channel is

@@ -5,12 +5,14 @@ import { useI18n } from '@/lib/i18n/provider';
 import { useAuth } from '@/lib/auth/use-auth';
 import { AppShell } from './app-shell';
 import { adminNav, studentNav, teacherNav } from './nav-config';
+import { AssistantLauncher } from '@/features/assistant/assistant-panel';
 
 export function StudentShell({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   return (
     <AppShell variant="student" groups={studentNav(t)} settingsHref="/settings">
       {children}
+      <AssistantLauncher />
     </AppShell>
   );
 }
@@ -20,6 +22,7 @@ export function TeacherShell({ children }: { children: ReactNode }) {
   return (
     <AppShell variant="teacher" groups={teacherNav(t)} settingsHref="/studio/settings">
       {children}
+      <AssistantLauncher />
     </AppShell>
   );
 }
@@ -29,6 +32,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   return (
     <AppShell variant="admin" groups={adminNav(t)} settingsHref="/admin/settings">
       {children}
+      <AssistantLauncher />
     </AppShell>
   );
 }

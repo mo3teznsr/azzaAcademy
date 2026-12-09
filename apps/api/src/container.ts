@@ -6,7 +6,7 @@ import { BetterAuthUserProvisioner, InviteRegistry } from './auth/user-provision
 import { msUntilUtcHour, type Job } from './jobs/scheduler';
 import { mediaConvertConfigured, resolveCloudFrontSigning, tabbyConfigured, type AppConfig } from './core/config';
 import { fileURLToPath } from 'node:url';
-import type { AppleSignedDataVerifier, Clock, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
+import type { AppleSignedDataVerifier, Clock, DocumentConverter, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
 import { HttpLlmClientFactory } from './infrastructure/ai/llm-clients';
 import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-box';
 import { PrismaAiRepository } from './modules/ai/ai.repository';
@@ -15,6 +15,16 @@ import { AiSettingsService } from './modules/ai/ai-settings.service';
 import { PageMessagingChannel, UnconfiguredChannel, WebsiteChannel, WhatsAppChannel } from './infrastructure/messaging/meta';
 import { PrismaCrmRepository } from './modules/crm/crm.repository';
 import { CrmService } from './modules/crm/crm.service';
+import { MarkItDownConverter, PlainTextConverter } from './infrastructure/converter/document-converters';
+import { findUserByEmail, PrismaKnowledgeContent } from './modules/knowledge/knowledge-content';
+import { PrismaKnowledgeRepository } from './modules/knowledge/knowledge.repository';
+import { KnowledgeService } from './modules/knowledge/knowledge.service';
+import { PrismaAssistantRepository } from './modules/assistant/assistant.repository';
+import { AssistantService } from './modules/assistant/assistant.service';
+import { adminTools } from './modules/assistant/tools/admin.tools';
+import { knowledgeTools } from './modules/assistant/tools/knowledge.tools';
+import { studentTools } from './modules/assistant/tools/student.tools';
+import { teacherTools } from './modules/assistant/tools/teacher.tools';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -171,6 +181,8 @@ export interface Adapters {
   secretBox?: SecretBox;
   /** CRM channel senders; absent = built from the Meta settings. */
   messaging?: Partial<Record<'WEBSITE' | 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM', import('./core/ports').MessagingChannel>>;
+  /** Document → Markdown for the knowledge base; absent = MarkItDown when CONVERTER_URL is set, else text files only. */
+  converter?: DocumentConverter;
 }
 
 /** `apps/api/uploads/` regardless of the process cwd. */
@@ -491,10 +503,17 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     new PrismaAuditLog(db),
     clock,
   );
+  // Knowledge base: app content + admin articles/files → chunks → hybrid search filtered by what each user can open.
+  const converter =
+    adapters.converter ?? (config.CONVERTER_URL && config.CONVERTER_TOKEN ? new MarkItDownConverter(config.CONVERTER_URL, config.CONVERTER_TOKEN) : new PlainTextConverter());
+  const knowledge = new KnowledgeService(new PrismaKnowledgeRepository(db), new PrismaKnowledgeContent(db, adapters.storage), converter, adapters.storage, aiGateway, new PrismaAuditLog(db), clock);
+  const findKnowledgeUser = (email: string) => findUserByEmail(db, email);
   const services = {
     crm,
     ai,
     aiGateway,
+    knowledge,
+    findKnowledgeUser,
     settings,
     siteSettings,
     currencies,
@@ -598,10 +617,44 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
       : []),
     // Provider payouts still in flight (webhooks can be lost). A no-op without a payout provider.
     { name: 'poll-provider-payouts', everyMs: 15 * 60_000, run: () => payoutDispatch.poll() },
+    // Knowledge base: find new, changed and deleted content, then index a few sources at a time (embedding calls are rate-limited).
+    { name: 'knowledge-sync', everyMs: 10 * 60_000, run: () => knowledge.sync() },
+    {
+      name: 'knowledge-index',
+      everyMs: 60_000,
+      run: async () => {
+        const r = await knowledge.indexPending(5);
+        return r.indexed + r.unchanged + r.failed ? r : null;
+      },
+    },
     { name: 'release-matured-earnings', everyMs: 60 * 60_000, run: async () => ({ released: await payouts.releaseMatured() }) },
   ];
 
-  return { config, auth, adapters, services, jobs };
+  // AI assistant: every tool calls the services above as the signed-in user.
+  const assistant = new AssistantService(
+    new PrismaAssistantRepository(db),
+    aiGateway,
+    [
+      ...knowledgeTools(knowledge),
+      ...studentTools(services),
+      ...teacherTools(services),
+      ...adminTools({
+        ...services,
+        pendingTransfers: async () => {
+          const statuses = ['VERIFYING', 'AMOUNT_MISMATCH'] as const;
+          const [seats, plans] = await Promise.all([
+            services.orders.list({ statuses: [...statuses], method: 'BANK_TRANSFER', skip: 0, take: 20 }),
+            services.subscriptionTransfers.list({ statuses: [...statuses], skip: 0, take: 20 }),
+          ]);
+          return { seats: seats.items, plans: plans.items, total: seats.total + plans.total };
+        },
+      }),
+    ],
+    new PrismaAuditLog(db),
+    clock,
+  );
+
+  return { config, auth, adapters, services: { ...services, assistant }, jobs };
 }
 
 export type Container = ReturnType<typeof createContainer>;
