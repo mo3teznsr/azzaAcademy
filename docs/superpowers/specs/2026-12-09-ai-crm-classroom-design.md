@@ -51,7 +51,7 @@ Next.js web (shadcn/radix), Flutter mobile, LiveKit for live classes, Socket.IO 
 
 **Retrieval:** hybrid search (pgvector similarity + Postgres full-text, merged with reciprocal-rank fusion), filtered by **what the asking user may see** (enrollment, role, org). Answers carry citations (lesson / page links).
 
-**Agent runtime:** tool-calling loop with a fixed, role-scoped tool set (e.g. `search_knowledge`, `get_my_schedule`, `get_my_progress`, `get_course_catalog`, `create_support_ticket`). Tools call existing services — never Prisma directly — so all permission checks stay in one place. Hard step limit, timeouts, logged traces.
+**Agent runtime** (moved to phase 3, with the assistant that uses it): tool-calling loop with a fixed, role-scoped tool set (e.g. `search_knowledge`, `get_my_schedule`, `get_my_progress`, `get_course_catalog`, `create_support_ticket`). Tools call existing services — never Prisma directly — so all permission checks stay in one place. Hard step limit, timeouts, logged traces.
 
 **Test cases (evals):**
 - Unit tests with `FakeLlmProvider` (deterministic) for chunking, retrieval filters, permission leaks, budget stops.

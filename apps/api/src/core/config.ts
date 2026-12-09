@@ -68,6 +68,12 @@ const envSchema = z.object({
    * unreadable (re-enter them).
    */
   AI_KEYS_ENCRYPTION_KEY: z.string().optional(),
+  /**
+   * The internal document converter (apps/converter, Microsoft MarkItDown) and the shared secret both sides send. Unset =
+   * only text formats are indexed. The same token protects /internal/llm/v1, which the converter calls for OCR.
+   */
+  CONVERTER_URL: z.url().optional().or(z.literal('')),
+  CONVERTER_TOKEN: z.string().min(24).optional().or(z.literal('')),
 
   /**
    * Adaptive streaming of lesson videos through AWS Elemental MediaConvert (optional; off unless the role ARN is set and

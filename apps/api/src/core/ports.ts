@@ -404,3 +404,20 @@ export interface LlmClientConfig {
 export interface LlmClientFactory {
   create(config: LlmClientConfig): LlmClient;
 }
+
+/** A file turned into Markdown for indexing. */
+export interface ConvertedDocument {
+  markdown: string;
+  /** A title found in the document (e.g. PDF metadata), when there is one. */
+  title: string | null;
+}
+/**
+ * Converts uploaded files (PDF, Office, images, HTML, EPUB…) to Markdown. Adapters: `MarkItDownConverter` (the internal
+ * `apps/converter` service), `PlainTextConverter` (text formats only, when no service is configured), fakes in tests.
+ */
+export interface DocumentConverter {
+  /** `markitdown`, or `plain-text` (then only text formats are accepted). */
+  readonly name: string;
+  accepts(fileName: string, contentType: string): boolean;
+  convert(file: { bytes: Uint8Array; fileName: string; contentType: string }): Promise<ConvertedDocument>;
+}

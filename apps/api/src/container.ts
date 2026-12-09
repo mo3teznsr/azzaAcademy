@@ -6,12 +6,16 @@ import { BetterAuthUserProvisioner, InviteRegistry } from './auth/user-provision
 import { msUntilUtcHour, type Job } from './jobs/scheduler';
 import { mediaConvertConfigured, resolveCloudFrontSigning, tabbyConfigured, type AppConfig } from './core/config';
 import { fileURLToPath } from 'node:url';
-import type { AppleSignedDataVerifier, Clock, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
+import type { AppleSignedDataVerifier, Clock, DocumentConverter, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
 import { HttpLlmClientFactory } from './infrastructure/ai/llm-clients';
 import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-box';
 import { PrismaAiRepository } from './modules/ai/ai.repository';
 import { AiGateway } from './modules/ai/ai-gateway';
 import { AiSettingsService } from './modules/ai/ai-settings.service';
+import { MarkItDownConverter, PlainTextConverter } from './infrastructure/converter/document-converters';
+import { findUserByEmail, PrismaKnowledgeContent } from './modules/knowledge/knowledge-content';
+import { PrismaKnowledgeRepository } from './modules/knowledge/knowledge.repository';
+import { KnowledgeService } from './modules/knowledge/knowledge.service';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -166,6 +170,8 @@ export interface Adapters {
   llm?: LlmClientFactory;
   /** Encrypts saved AI keys; absent = built from AI_KEYS_ENCRYPTION_KEY. */
   secretBox?: SecretBox;
+  /** Document → Markdown for the knowledge base; absent = MarkItDown when CONVERTER_URL is set, else text files only. */
+  converter?: DocumentConverter;
 }
 
 /** `apps/api/uploads/` regardless of the process cwd. */
@@ -468,9 +474,16 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
   const secretBox = adapters.secretBox ?? createSecretBox(config);
   const aiGateway = new AiGateway(aiRepo, llm, secretBox, clock);
   const ai = new AiSettingsService(aiRepo, llm, secretBox, new PrismaAuditLog(db), aiGateway, clock);
+  // Knowledge base: app content + admin articles/files → chunks → hybrid search filtered by what each user can open.
+  const converter =
+    adapters.converter ?? (config.CONVERTER_URL && config.CONVERTER_TOKEN ? new MarkItDownConverter(config.CONVERTER_URL, config.CONVERTER_TOKEN) : new PlainTextConverter());
+  const knowledge = new KnowledgeService(new PrismaKnowledgeRepository(db), new PrismaKnowledgeContent(db, adapters.storage), converter, adapters.storage, aiGateway, new PrismaAuditLog(db), clock);
+  const findKnowledgeUser = (email: string) => findUserByEmail(db, email);
   const services = {
     ai,
     aiGateway,
+    knowledge,
+    findKnowledgeUser,
     settings,
     siteSettings,
     currencies,
@@ -574,6 +587,16 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
       : []),
     // Provider payouts still in flight (webhooks can be lost). A no-op without a payout provider.
     { name: 'poll-provider-payouts', everyMs: 15 * 60_000, run: () => payoutDispatch.poll() },
+    // Knowledge base: find new, changed and deleted content, then index a few sources at a time (embedding calls are rate-limited).
+    { name: 'knowledge-sync', everyMs: 10 * 60_000, run: () => knowledge.sync() },
+    {
+      name: 'knowledge-index',
+      everyMs: 60_000,
+      run: async () => {
+        const r = await knowledge.indexPending(5);
+        return r.indexed + r.unchanged + r.failed ? r : null;
+      },
+    },
     { name: 'release-matured-earnings', everyMs: 60 * 60_000, run: async () => ({ released: await payouts.releaseMatured() }) },
   ];
 
