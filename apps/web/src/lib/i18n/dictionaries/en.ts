@@ -1,5 +1,6 @@
 /** Legal page section: optional lead paragraphs and/or a bullet list. */
-type LegalSection = { heading: string; paragraphs?: string[]; points?: string[] };
+/** `id`: a fixed link target (e.g. #delete-your-data, used as Meta's data deletion URL). */
+type LegalSection = { id?: string; heading: string; paragraphs?: string[]; points?: string[] };
 
 /** English dictionary — the source of truth for the shape (ar.ts must match `Dictionary`). */
 const en = {
@@ -3207,7 +3208,7 @@ const en = {
   },
   legal: {
     updatedLabel: 'Last updated',
-    updated: '3 November 2026',
+    updated: '9 December 2026',
     contents: 'On this page',
     contact: 'privacy@azza.academy',
     privacy: {
@@ -3233,6 +3234,7 @@ const en = {
             'Attendance and coursework: when you join and leave each session, attendance marks from your teacher, assignment submissions, grades and the certificates you earn (each certificate has a public verification code).',
             'Devices: if you allow notifications, a push token for your device (through Google Firebase Cloud Messaging) and its platform.',
             'Technical data: the IP address and browser or device type of your sign-in sessions, and server logs we use to keep the service secure.',
+            'Messages you send us: if you contact Azza on WhatsApp, Facebook Messenger, Instagram or the chat on our website, we keep your messages, your name or profile name, your WhatsApp phone number or your Messenger/Instagram account ID, and any email you choose to give, so our team can reply and follow up.',
           ],
         },
         {
@@ -3257,6 +3259,8 @@ const en = {
             'Stripe, to process card payments and refunds.',
             'LiveKit, to stream and record live sessions.',
             'Google (Firebase Cloud Messaging), to deliver push notifications.',
+            'Meta Platforms, to receive and send the messages you exchange with us on WhatsApp, Messenger and Instagram.',
+            'The AI provider we choose (for example through OpenRouter or Vercel AI Gateway), when we use AI to answer questions, draft replies or summarise classes. They process the text only to return the answer to us.',
             'Our hosting, database, file storage and email delivery providers, who store and process data on our behalf.',
             'The teacher and other students in your batch, who see your name and photo, your audio and video when you turn them on, your chat messages and the session recordings.',
             'Anyone you give a certificate code to: the verification page shows the holder’s name, course, batch and dates.',
@@ -3295,6 +3299,16 @@ const en = {
           heading: 'Deleting your account',
           paragraphs: [
             'You can permanently delete your account in the app (Profile → Delete account) or on the web at /account/delete. Deletion removes your sign-in details, devices, notifications, chat messages, feedback, submissions and certificates, cancels your enrollments and replaces your name and email with an anonymous placeholder. Payment records we must keep for accounting are retained without your name or email.',
+          ],
+        },
+        {
+          id: 'delete-your-data',
+          heading: 'How to delete your data',
+          paragraphs: ['You can ask us to delete the personal data we hold about you at any time, whether or not you have an Azza account:'],
+          points: [
+            'If you have an account: delete it yourself in the app (Profile → Delete account) or on the web at azza.academy/account/delete. This happens straight away.',
+            'If you messaged us on WhatsApp, Messenger, Instagram or our website chat: send us a message on the same channel saying “Delete my data”, or email privacy@azza.academy with the phone number, account name or email you used. We delete your conversations, contact details and notes within 30 days and tell you when it is done.',
+            'If you remove Azza from your Facebook or Instagram settings, we stop receiving your messages; email us as above to delete the ones we already have.',
           ],
         },
         {
