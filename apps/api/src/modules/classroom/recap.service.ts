@@ -171,7 +171,7 @@ export class RecapService {
         { userId: null },
       );
       const recap = parseRecapJson(reply.text);
-      if (!recap) throw new AppError('The model did not return a usable recap', 502, 'RECAP_UNPARSEABLE');
+      if (!recap) throw new AppError('The model did not return a usable recap', 503, 'RECAP_UNPARSEABLE');
 
       const arabic = /[؀-ۿ]/.test(recap.summary);
       const body = `${recap.summary}\n\n**${arabic ? 'أهم النقاط' : 'Key points'}**\n${recap.keyPoints.map((k) => `- ${k}`).join('\n')}\n\n_${arabic ? 'ملخص أعدّه الذكاء الاصطناعي من تسجيل الحصة.' : 'Summary written by AI from the class recording.'}_`;

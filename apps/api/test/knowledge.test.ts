@@ -365,7 +365,7 @@ describe('indexing', () => {
     for (let i = 0; i < 5; i++) await ctx.service.indexPending();
     const s = [...ctx.repo.sources.values()][0]!;
     expect(s.status).toBe('PENDING');
-    ctx.gateway.failEmbed = new AppError('down', 502, 'AI_PROVIDER_ERROR');
+    ctx.gateway.failEmbed = new AppError('down', 503, 'AI_PROVIDER_ERROR');
     for (let i = 0; i < 6; i++) await ctx.service.indexPending();
     expect(s.status).toBe('FAILED');
     expect(s.error).toBe('down');
