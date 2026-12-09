@@ -1971,3 +1971,153 @@ model AiUsage {
   @@index([createdAt])
   @@index([userId, createdAt])
 }
+
+// ───────────────────────── CRM inbox ─────────────────────────
+
+enum CrmChannel {
+  WEBSITE
+  WHATSAPP
+  MESSENGER
+  INSTAGRAM
+}
+
+/// Sales pipeline stage of a contact.
+enum CrmStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  DEMO
+  ENROLLED
+  LOST
+}
+
+enum CrmConversationStatus {
+  OPEN
+  PENDING
+  CLOSED
+}
+
+enum CrmDirection {
+  IN
+  OUT
+}
+
+enum CrmAuthor {
+  CONTACT
+  AGENT
+  AI
+  SYSTEM
+}
+
+enum CrmMessageStatus {
+  RECEIVED
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+/// A person who wrote to Azza on any channel; one contact can have several channel identities.
+model CrmContact {
+  id            String            @id @default(cuid())
+  name          String            @default("")
+  email         String?
+  phone         String?
+  /// Linked when they have an Azza account (matched by email or phone, or set by staff).
+  userId        String?
+  stage         CrmStage          @default(NEW)
+  /// Where they first came from: whatsapp, instagram, messenger, website, or a UTM source.
+  source        String            @default("")
+  /// 0–100, how likely to enroll (set by staff or the AI agent).
+  score         Int               @default(0)
+  tags          String[]          @default([])
+  locale        String?
+  lastMessageAt DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  identities    CrmIdentity[]
+  conversations CrmConversation[]
+  notes         CrmNote[]
+
+  @@index([stage])
+  @@index([lastMessageAt])
+  @@index([userId])
+  @@index([email])
+}
+
+/// A contact's address on one channel: WhatsApp wa_id, Messenger PSID, Instagram IGSID, or a website visitor id.
+model CrmIdentity {
+  id          String     @id @default(cuid())
+  contactId   String
+  contact     CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel     CrmChannel
+  externalId  String
+  displayName String?
+
+  @@unique([channel, externalId])
+  @@index([contactId])
+}
+
+model CrmConversation {
+  id            String                @id @default(cuid())
+  contactId     String
+  contact       CrmContact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  identityId    String
+  channel       CrmChannel
+  status        CrmConversationStatus @default(OPEN)
+  assigneeId    String?
+  unread        Int                   @default(0)
+  lastMessageAt DateTime              @default(now())
+  /// The contact's latest message: WhatsApp allows free-form replies for 24 hours after it.
+  lastInboundAt DateTime?
+  /// Website chat: sha256 of the visitor's secret token.
+  visitorTokenHash String?           @unique
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  messages      CrmMessage[]
+
+  @@index([status, lastMessageAt])
+  @@index([contactId])
+  @@index([assigneeId])
+}
+
+model CrmMessage {
+  id             String           @id @default(cuid())
+  conversationId String
+  conversation   CrmConversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction      CrmDirection
+  author         CrmAuthor
+  /// The staff member who sent it (AGENT).
+  authorId       String?
+  body           String           @default("")
+  /// [{ type: 'image' | 'audio' | 'video' | 'file', url?, name? }]
+  attachments    Json             @default("[]")
+  /// The channel's message id (wamid, mid): dedupes webhook redeliveries and matches delivery receipts.
+  externalId     String?          @unique
+  status         CrmMessageStatus @default(RECEIVED)
+  error          String?
+  createdAt      DateTime         @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model CrmNote {
+  id        String     @id @default(cuid())
+  contactId String
+  contact   CrmContact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  authorId  String
+  body      String
+  createdAt DateTime   @default(now())
+
+  @@index([contactId, createdAt])
+}
+
+/// Saved replies staff can insert with one click.
+model CrmCannedReply {
+  id          String   @id @default(cuid())
+  title       String
+  body        String
+  createdById String
+  createdAt   DateTime @default(now())
+}

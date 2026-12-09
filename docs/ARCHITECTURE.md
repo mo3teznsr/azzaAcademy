@@ -97,3 +97,23 @@ OpenAI-compatible URL) and pick the model, plus an optional backup, for each tas
   (`AiSettings.monthlyBudgetFils`, costed from the per-task prices) and the per-user 24-hour request limit, falls back to the
   backup model on a provider error, and writes each attempt to `AiUsage`.
 - Provider clients sit behind the `LlmClient` port: `OpenAiCompatibleClient`, `AnthropicClient`, and `FakeLlmClient` for tests.
+
+## CRM inbox
+
+**Admin › Inbox** (`src/modules/crm`, web `features/admin/crm.tsx`) gathers website chat, WhatsApp, Messenger and Instagram.
+
+- **Contacts and identities.** One `CrmContact` per person, with one `CrmIdentity` per channel address (WhatsApp wa_id,
+  Messenger PSID, Instagram IGSID, website visitor id). A contact is linked to an Azza account by email or phone.
+  Pipeline stage (New → Contacted → Qualified → Demo → Enrolled / Lost), lead score, tags and notes.
+- **Inbound.** Meta webhooks at `/api/webhooks/meta` (GET handshake with `META_WEBHOOK_VERIFY_TOKEN`; POST checked with
+  `X-Hub-Signature-256` over the raw body using `META_APP_SECRET`). Messages are deduped by the channel's message id;
+  WhatsApp delivery receipts update our messages. The website bubble (`features/chat-widget`, public `/api/v1/crm/widget`)
+  gives each visitor a secret token (`X-Chat-Token`), rate-limited per address, and polls for replies.
+- **Replies** go through the `MessagingChannel` port: WhatsApp Cloud API (`/{phone-number-id}/messages`), Page messaging
+  for Messenger and Instagram (`/me/messages` with the Page token), website (no-op). WhatsApp free-form replies are only
+  allowed for 24 hours after the contact's last message; after that staff send an approved template.
+- **Live updates** to admins over Socket.IO: `crm:message`, `crm:conversation`. `CrmService.onInbound` lets the AI agent
+  (phase 6) react to new messages.
+- **Meta settings** (all optional; a channel is off until set): `META_APP_ID`, `META_APP_SECRET`,
+  `META_WEBHOOK_VERIFY_TOKEN`, `META_GRAPH_VERSION`, `META_PAGE_ID`, `META_PAGE_ACCESS_TOKEN`, `META_INSTAGRAM_ACCOUNT_ID`,
+  `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN`.

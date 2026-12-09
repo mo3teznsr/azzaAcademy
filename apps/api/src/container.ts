@@ -12,6 +12,9 @@ import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-
 import { PrismaAiRepository } from './modules/ai/ai.repository';
 import { AiGateway } from './modules/ai/ai-gateway';
 import { AiSettingsService } from './modules/ai/ai-settings.service';
+import { PageMessagingChannel, UnconfiguredChannel, WebsiteChannel, WhatsAppChannel } from './infrastructure/messaging/meta';
+import { PrismaCrmRepository } from './modules/crm/crm.repository';
+import { CrmService } from './modules/crm/crm.service';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -166,6 +169,8 @@ export interface Adapters {
   llm?: LlmClientFactory;
   /** Encrypts saved AI keys; absent = built from AI_KEYS_ENCRYPTION_KEY. */
   secretBox?: SecretBox;
+  /** CRM channel senders; absent = built from the Meta settings. */
+  messaging?: Partial<Record<'WEBSITE' | 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM', import('./core/ports').MessagingChannel>>;
 }
 
 /** `apps/api/uploads/` regardless of the process cwd. */
@@ -468,7 +473,26 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
   const secretBox = adapters.secretBox ?? createSecretBox(config);
   const aiGateway = new AiGateway(aiRepo, llm, secretBox, clock);
   const ai = new AiSettingsService(aiRepo, llm, secretBox, new PrismaAuditLog(db), aiGateway, clock);
+  // CRM inbox: website chat + Meta channels (each on only when its settings are present).
+  const v = config.META_GRAPH_VERSION;
+  const crm = new CrmService(
+    new PrismaCrmRepository(db),
+    {
+      WEBSITE: adapters.messaging?.WEBSITE ?? new WebsiteChannel(),
+      WHATSAPP:
+        adapters.messaging?.WHATSAPP ??
+        (config.WHATSAPP_PHONE_NUMBER_ID && config.WHATSAPP_ACCESS_TOKEN ? new WhatsAppChannel({ phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID, token: config.WHATSAPP_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('WHATSAPP')),
+      MESSENGER: adapters.messaging?.MESSENGER ?? (config.META_PAGE_ACCESS_TOKEN ? new PageMessagingChannel('MESSENGER', { token: config.META_PAGE_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('MESSENGER')),
+      INSTAGRAM:
+        adapters.messaging?.INSTAGRAM ??
+        (config.META_PAGE_ACCESS_TOKEN && config.META_INSTAGRAM_ACCOUNT_ID ? new PageMessagingChannel('INSTAGRAM', { token: config.META_PAGE_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('INSTAGRAM')),
+    },
+    realtime,
+    new PrismaAuditLog(db),
+    clock,
+  );
   const services = {
+    crm,
     ai,
     aiGateway,
     settings,

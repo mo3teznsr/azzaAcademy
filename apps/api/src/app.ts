@@ -31,6 +31,7 @@ import { rescheduleRequestRoutes } from './modules/sessions/reschedule-request.r
 import { calendarFeedRoutes } from './modules/me/calendar.routes';
 import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/settings.routes';
 import { adminAiRoutes } from './modules/ai/ai.routes';
+import { adminCrmRoutes, crmWidgetRoutes, metaWebhookRoutes } from './modules/crm/crm.routes';
 import { adminCurrencyRoutes, currencyRoutes } from './modules/currencies/currency.routes';
 import { adminReportRoutes } from './modules/reports/report.routes';
 import { statsRoutes } from './modules/stats/stats.routes';
@@ -62,7 +63,7 @@ export function createApp(container: Container) {
     '*',
     cors({
       origin: config.trustedOrigins,
-      allowHeaders: ['Content-Type', 'Authorization'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Chat-Token'],
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       exposeHeaders: ['set-auth-token'],
       credentials: true,
@@ -90,6 +91,10 @@ export function createApp(container: Container) {
       payoutDispatch: services.payoutDispatch,
     }),
   );
+  // Meta (WhatsApp, Messenger, Instagram) webhooks for the CRM: signed deliveries, no user session.
+  app.route('/api/webhooks/meta', metaWebhookRoutes(services.crm, { appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN }));
+  // Website chat widget: public, token per visitor.
+  app.route('/api/v1/crm/widget', crmWidgetRoutes(services.crm, config.CLIENT_IP_HEADER));
   // Public, token-signed ICS feed (calendar apps send no cookies).
   app.route('/api/calendar', calendarFeedRoutes(services.calendar));
   app.use('/api/*', sessionMiddleware(auth));
@@ -135,6 +140,7 @@ export function createApp(container: Container) {
     .route('/admin', adminRoutes(services.admin, services.siteSettings))
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
+    .route('/admin/crm', adminCrmRoutes(services.crm))
     .route('/admin/ai', adminAiRoutes(services.ai))
     .route('/admin', adminSettingsRoutes(services.settings, services.siteSettings))
     .route('/admin', adminCurrencyRoutes(services.currencies))
