@@ -2073,6 +2073,12 @@ model CrmConversation {
   lastInboundAt DateTime?
   /// Website chat: sha256 of the visitor's secret token.
   visitorTokenHash String?           @unique
+  /// The AI agent stays quiet here (a person took over, or it handed off).
+  aiPaused      Boolean               @default(false)
+  /// Why the agent handed the conversation to a person.
+  handoffReason String?
+  /// The agent's suggested reply (suggest mode, or a person owns the conversation).
+  aiDraft       String?
   createdAt     DateTime              @default(now())
   updatedAt     DateTime              @updatedAt
   messages      CrmMessage[]
@@ -2286,4 +2292,19 @@ model AiAction {
   createdAt DateTime       @default(now())
 
   @@index([userId, status])
+}
+
+/// The CRM AI agent's settings (one row, id "default").
+model CrmAgentSettings {
+  id                String   @id @default("default")
+  /// Per channel: OFF, SUGGEST (drafts for staff) or AUTO (replies, hands off when needed). { "WHATSAPP": "AUTO", … }
+  modes             Json     @default("{}")
+  /// Extra guidance from the team (tone, offers, what to avoid).
+  instructions      String   @default("")
+  /// Coupon codes the agent may share; it never makes new ones.
+  allowedCoupons    String[] @default([])
+  /// Words that always hand the conversation to a person (refund, complaint, …), on top of the built-in list.
+  handoffKeywords   String[] @default([])
+  maxRepliesPerHour Int      @default(8)
+  updatedAt         DateTime @updatedAt
 }

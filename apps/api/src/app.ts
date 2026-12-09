@@ -145,7 +145,7 @@ export function createApp(container: Container) {
     .route('/admin', adminRoutes(services.admin, services.siteSettings))
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
-    .route('/admin/crm', adminCrmRoutes(services.crm))
+    .route('/admin/crm', adminCrmRoutes(services.crm, services.crmAgent))
     .route('/assistant', assistantRoutes(services.assistant))
     .route('/admin/ai', adminAiRoutes(services.ai))
     .route('/admin/knowledge', adminKnowledgeRoutes({ service: services.knowledge, storage: adapters.storage, findUser: services.findKnowledgeUser }))

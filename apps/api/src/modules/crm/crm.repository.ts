@@ -37,6 +37,9 @@ export interface ConversationRow {
   unread: number;
   lastMessageAt: Date;
   lastInboundAt: Date | null;
+  aiPaused: boolean;
+  handoffReason: string | null;
+  aiDraft: string | null;
 }
 
 export interface MessageRow {
@@ -82,7 +85,7 @@ export interface CrmRepository {
   createConversation(data: Pick<ConversationRow, 'contactId' | 'identityId' | 'channel'> & { visitorTokenHash?: string }): Promise<ConversationRow>;
   getConversation(id: string): Promise<ConversationRow | null>;
   conversationByVisitorHash(hash: string): Promise<ConversationRow | null>;
-  updateConversation(id: string, data: Partial<Pick<ConversationRow, 'status' | 'assigneeId' | 'unread' | 'lastMessageAt' | 'lastInboundAt'>>): Promise<ConversationRow>;
+  updateConversation(id: string, data: Partial<Pick<ConversationRow, 'status' | 'assigneeId' | 'unread' | 'lastMessageAt' | 'lastInboundAt' | 'aiPaused' | 'handoffReason' | 'aiDraft'>>): Promise<ConversationRow>;
   incrementUnread(id: string, at: Date): Promise<void>;
   /** null when a message with this externalId already exists (webhook redelivery). */
   addMessage(data: Omit<MessageRow, 'id' | 'createdAt'> & { createdAt?: Date }): Promise<MessageRow | null>;
@@ -101,6 +104,9 @@ export interface CrmRepository {
   counts(viewerId: string): Promise<{ open: number; unassigned: number; unread: number }>;
   /** Minutes from each conversation's first inbound message to the first reply after it (last 30 days). */
   firstReplyMinutes(since: Date): Promise<number[]>;
+  /** AI replies in a conversation since a moment (the agent's per-hour cap). */
+  aiRepliesSince(conversationId: string, since: Date): Promise<number>;
+  agentStats(since: Date): Promise<{ aiReplies: number; handoffs: number; aiOnlyConversations: number; enrolledWithAi: number }>;
 }
 
 const STAGES: CrmStageName[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'DEMO', 'ENROLLED', 'LOST'];
@@ -199,7 +205,7 @@ export class PrismaCrmRepository implements CrmRepository {
   async notes(contactId: string) {
     const rows = await this.db.crmNote.findMany({ where: { contactId }, orderBy: { createdAt: 'desc' }, take: 50 });
     const names = await this.userNames(rows.map((r) => r.authorId));
-    return rows.map((r) => ({ id: r.id, authorName: names.get(r.authorId) ?? '', body: r.body, createdAt: r.createdAt }));
+    return rows.map((r) => ({ id: r.id, authorName: names.get(r.authorId) ?? (r.authorId === 'crm-agent' ? 'Azza AI' : ''), body: r.body, createdAt: r.createdAt }));
   }
   async addNote(contactId: string, authorId: string, body: string) {
     await this.db.crmNote.create({ data: { contactId, authorId, body } });
@@ -237,6 +243,19 @@ export class PrismaCrmRepository implements CrmRepository {
     ]);
     return { open, unassigned, unread: unread._sum.unread ?? 0 };
   }
+  aiRepliesSince(conversationId: string, since: Date) {
+    return this.db.crmMessage.count({ where: { conversationId, author: 'AI', createdAt: { gte: since } } });
+  }
+  async agentStats(since: Date) {
+    const [aiReplies, handoffs, aiOnly, enrolled] = await Promise.all([
+      this.db.crmMessage.count({ where: { author: 'AI', createdAt: { gte: since } } }),
+      this.db.crmConversation.count({ where: { handoffReason: { not: null }, updatedAt: { gte: since } } }),
+      this.db.crmConversation.count({ where: { lastMessageAt: { gte: since }, messages: { some: { author: 'AI' }, none: { author: 'AGENT' } } } }),
+      this.db.crmContact.count({ where: { stage: 'ENROLLED', updatedAt: { gte: since }, conversations: { some: { messages: { some: { author: 'AI' } } } } } }),
+    ]);
+    return { aiReplies, handoffs, aiOnlyConversations: aiOnly, enrolledWithAi: enrolled };
+  }
+
   async firstReplyMinutes(since: Date) {
     const rows = await this.db.$queryRaw<{ minutes: number }[]>`
       SELECT EXTRACT(EPOCH FROM (r."createdAt" - i."createdAt")) / 60 AS "minutes"

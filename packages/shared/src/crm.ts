@@ -90,6 +90,11 @@ export interface CrmConversationDetail {
   conversation: CrmConversationRow & {
     /** WhatsApp: free-form replies are allowed until this time; after it only templates. null = no limit. */
     replyWindowEndsAt: string | null;
+    /** The AI agent is quiet here (handed off, or paused by staff). */
+    aiPaused: boolean;
+    handoffReason: string | null;
+    /** The agent's suggested reply, for staff to send or edit. */
+    aiDraft: string | null;
   };
   contact: CrmContactView;
   messages: CrmMessageView[];
@@ -104,6 +109,30 @@ export interface CrmOverview {
   stages: Record<CrmStageName, number>;
   /** Median minutes to the first staff/AI reply over the last 30 days. */
   medianFirstReplyMin: number | null;
+  /** The AI agent over the last 30 days. */
+  ai: { configured: boolean; replies: number; handoffs: number; aiOnlyConversations: number; enrolledWithAi: number };
+}
+
+export const CRM_AGENT_MODES = ['OFF', 'SUGGEST', 'AUTO'] as const;
+export type CrmAgentMode = (typeof CRM_AGENT_MODES)[number];
+
+export const crmAgentSettingsInput = z.object({
+  modes: z.partialRecord(z.enum(CRM_CHANNELS), z.enum(CRM_AGENT_MODES)).optional(),
+  instructions: z.string().max(4000).optional(),
+  allowedCoupons: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  handoffKeywords: z.array(z.string().trim().min(1).max(40)).max(50).optional(),
+  maxRepliesPerHour: z.number().int().min(1).max(60).optional(),
+});
+export type CrmAgentSettingsInput = z.infer<typeof crmAgentSettingsInput>;
+
+export interface CrmAgentSettingsView {
+  modes: Record<CrmChannelName, CrmAgentMode>;
+  instructions: string;
+  allowedCoupons: string[];
+  handoffKeywords: string[];
+  maxRepliesPerHour: number;
+  /** Words that always hand off, built in (shown so staff know). */
+  builtInHandoffKeywords: string[];
 }
 
 /** `crm:message` (to admins). */

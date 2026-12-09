@@ -1,4 +1,4 @@
-import type { CrmChannelName, CrmConversationDetail, CrmConversationRow, CrmMessageView, CrmOverview, CrmStageName, CrmStatusName } from '@azza/shared';
+import type { CrmChannelName, CrmConversationDetail, CrmConversationRow, CrmMessageView, CrmOverview, CrmStageName, CrmStatusName, CrmAgentSettingsInput, CrmAgentSettingsView } from '@azza/shared';
 import { API_URL, http, items } from './client';
 
 const base = '/api/v1/admin/crm';
@@ -16,6 +16,11 @@ export const crmApi = {
   canned: () => items(http.get<{ items: { id: string; title: string; body: string }[] }>(`${base}/canned`)),
   addCanned: (title: string, body: string) => http.post<{ id: string; title: string; body: string }>(`${base}/canned`, { title, body }),
   deleteCanned: (id: string) => http.del<void>(`${base}/canned/${id}`),
+  agent: () => http.get<CrmAgentSettingsView & { configured: boolean }>(`${base}/agent`),
+  saveAgent: (patch: CrmAgentSettingsInput) => http.put<CrmAgentSettingsView>(`${base}/agent`, patch),
+  aiPause: (id: string) => http.post<CrmConversationDetail>(`${base}/conversations/${id}/ai/pause`, {}),
+  aiResume: (id: string) => http.post<CrmConversationDetail>(`${base}/conversations/${id}/ai/resume`, {}),
+  aiDraft: (id: string) => http.post<{ action: string; reason?: string; text?: string }>(`${base}/conversations/${id}/ai/draft`, {}),
 };
 
 export interface WidgetMessage {

@@ -1,15 +1,16 @@
 import { Hono, type Context } from 'hono';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { z } from 'zod';
-import { crmCannedInput, crmContactPatch, crmConversationPatch, crmConversationsQuery, crmNoteInput, crmReplyInput, crmTemplateInput, crmWidgetMessageInput, crmWidgetStartInput } from '@azza/shared';
+import { crmAgentSettingsInput, crmCannedInput, crmContactPatch, crmConversationPatch, crmConversationsQuery, crmNoteInput, crmReplyInput, crmTemplateInput, crmWidgetMessageInput, crmWidgetStartInput } from '@azza/shared';
 import { currentUser, requireRole } from '../../http/middleware';
 import type { AppEnv } from '../../http/types';
 import { validate } from '../../http/validate';
 import { parseMetaWebhook, verifyMetaSignature } from '../../infrastructure/messaging/meta';
 import type { CrmService } from './crm.service';
+import type { CrmAgentService } from './agent/crm-agent.service';
 
 /** Mounted at /api/v1/admin/crm (admins). */
-export function adminCrmRoutes(crm: CrmService) {
+export function adminCrmRoutes(crm: CrmService, agent?: CrmAgentService) {
   return new Hono<AppEnv>()
     .use('*', requireRole('ADMIN'))
     .get('/', async (c) => c.json(await crm.overview(currentUser(c))))
@@ -28,6 +29,23 @@ export function adminCrmRoutes(crm: CrmService) {
       return c.json({ ok: true });
     })
     .post('/contacts/:id/notes', validate('json', crmNoteInput), async (c) => c.json(await crm.addNote(c.req.param('id'), c.req.valid('json').body, currentUser(c)), 201))
+    .get('/agent', async (c) => {
+      if (!agent) return c.json({ error: { code: 'NOT_FOUND', message: 'The AI agent is not available' } }, 404);
+      return c.json({ ...(await agent.settings()), configured: await agent.configured() });
+    })
+    .put('/agent', validate('json', crmAgentSettingsInput), async (c) => {
+      if (!agent) return c.json({ error: { code: 'NOT_FOUND', message: 'The AI agent is not available' } }, 404);
+      return c.json(await agent.saveSettings(c.req.valid('json'), currentUser(c)));
+    })
+    .post('/conversations/:id/ai/:action{pause|resume|draft}', async (c) => {
+      if (!agent) return c.json({ error: { code: 'NOT_FOUND', message: 'The AI agent is not available' } }, 404);
+      const id = c.req.param('id');
+      const action = c.req.param('action');
+      if (action === 'draft') return c.json(await agent.draftNow(id));
+      if (action === 'pause') await agent.pause(id, currentUser(c));
+      else await agent.resume(id, currentUser(c));
+      return c.json(await crm.detail(id));
+    })
     .get('/canned', async (c) => c.json({ items: await crm.canned() }))
     .post('/canned', validate('json', crmCannedInput), async (c) => c.json(await crm.addCanned(c.req.valid('json').title, c.req.valid('json').body, currentUser(c)), 201))
     .delete('/canned/:id', async (c) => {

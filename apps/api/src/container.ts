@@ -15,6 +15,8 @@ import { AiSettingsService } from './modules/ai/ai-settings.service';
 import { PageMessagingChannel, UnconfiguredChannel, WebsiteChannel, WhatsAppChannel } from './infrastructure/messaging/meta';
 import { PrismaCrmRepository } from './modules/crm/crm.repository';
 import { CrmService } from './modules/crm/crm.service';
+import { CrmAgentService } from './modules/crm/agent/crm-agent.service';
+import { PrismaAgentSettingsRepository, PrismaCourseCatalog } from './modules/crm/agent/agent-data';
 import { MarkItDownConverter, PlainTextConverter } from './infrastructure/converter/document-converters';
 import { findUserByEmail, PrismaKnowledgeContent } from './modules/knowledge/knowledge-content';
 import { PrismaKnowledgeRepository } from './modules/knowledge/knowledge.repository';
@@ -508,8 +510,24 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     adapters.converter ?? (config.CONVERTER_URL && config.CONVERTER_TOKEN ? new MarkItDownConverter(config.CONVERTER_URL, config.CONVERTER_TOKEN) : new PlainTextConverter());
   const knowledge = new KnowledgeService(new PrismaKnowledgeRepository(db), new PrismaKnowledgeContent(db, adapters.storage), converter, adapters.storage, aiGateway, new PrismaAuditLog(db), clock);
   const findKnowledgeUser = (email: string) => findUserByEmail(db, email);
+  // CRM AI agent: answers inbound messages per channel mode, from the catalog and public knowledge; hands off to people.
+  const crmAgent = new CrmAgentService(
+    new PrismaCrmRepository(db),
+    crm,
+    new PrismaAgentSettingsRepository(db),
+    aiGateway,
+    knowledge,
+    new PrismaCourseCatalog(db, (f) => prices.inclusive(f), config.WEB_URL, () => clock.now()),
+    realtime,
+    notifications,
+    new PrismaAuditLog(db),
+    clock,
+  );
+  crm.onInbound(crmAgent.onInbound);
+  crm.setAgentStatus(() => crmAgent.configured());
   const services = {
     crm,
+    crmAgent,
     ai,
     aiGateway,
     knowledge,

@@ -57,6 +57,12 @@ export class CrmService {
     this.listeners.push(listener);
   }
 
+  private agentConfigured: () => Promise<boolean> = async () => false;
+  /** The agent tells the overview whether it has a model to work with. */
+  setAgentStatus(configured: () => Promise<boolean>) {
+    this.agentConfigured = configured;
+  }
+
   // ───────── inbound ─────────
 
   /** Stores a contact's message (deduped by channel message id) and tells staff. Returns null for a redelivery. */
@@ -151,13 +157,15 @@ export class CrmService {
   // ───────── staff ─────────
 
   async overview(viewer: Staff): Promise<CrmOverview> {
-    const [counts, stages, minutes] = await Promise.all([this.repo.counts(viewer.id), this.repo.stageCounts(), this.repo.firstReplyMinutes(new Date(this.clock.now().getTime() - 30 * 86_400_000))]);
+    const since = new Date(this.clock.now().getTime() - 30 * 86_400_000);
+    const [counts, stages, minutes, ai, configured] = await Promise.all([this.repo.counts(viewer.id), this.repo.stageCounts(), this.repo.firstReplyMinutes(since), this.repo.agentStats(since), this.agentConfigured()]);
     const sorted = minutes.sort((a, b) => a - b);
     return {
       channels: { WEBSITE: true, WHATSAPP: this.channels.WHATSAPP.configured, MESSENGER: this.channels.MESSENGER.configured, INSTAGRAM: this.channels.INSTAGRAM.configured },
       ...counts,
       stages,
       medianFirstReplyMin: sorted.length ? Math.round(sorted[Math.floor(sorted.length / 2)]!) : null,
+      ai: { configured, replies: ai.aiReplies, handoffs: ai.handoffs, aiOnlyConversations: ai.aiOnlyConversations, enrolledWithAi: ai.enrolledWithAi },
     };
   }
 
@@ -175,6 +183,9 @@ export class CrmService {
       conversation: {
         ...rowView({ ...c, contact: { id: contact!.id, name: contact!.name, stage: contact!.stage, score: contact!.score }, assigneeName: c.assigneeId ? (names.get(c.assigneeId) ?? null) : null, preview: last?.body.slice(0, 140) ?? '' }),
         replyWindowEndsAt: c.channel === 'WHATSAPP' ? (c.lastInboundAt ? new Date(c.lastInboundAt.getTime() + WA_WINDOW_MS).toISOString() : new Date(0).toISOString()) : null,
+        aiPaused: c.aiPaused,
+        handoffReason: c.handoffReason,
+        aiDraft: c.aiDraft,
       },
       contact: contactView(contact!, identities, contact!.userId ? (names.get(contact!.userId) ?? null) : null),
       messages: messages.map((m) => messageView(m, m.authorId ? (names.get(m.authorId) ?? null) : null)),
@@ -226,7 +237,8 @@ export class CrmService {
       final = { ...msg, status: 'FAILED', error: message };
     }
     const now = this.clock.now();
-    const updated = await this.repo.updateConversation(c.id, { lastMessageAt: now, unread: 0 });
+    // A person replying uses up (or overrides) the agent's draft.
+    const updated = await this.repo.updateConversation(c.id, { lastMessageAt: now, unread: 0, ...(author.type === 'AGENT' && { aiDraft: null }) });
     const contact = await this.repo.getContact(c.contactId);
     // First reply moves a new lead along the pipeline.
     if (contact?.stage === 'NEW' && final.status !== 'FAILED') await this.repo.updateContact(contact.id, { stage: 'CONTACTED' });

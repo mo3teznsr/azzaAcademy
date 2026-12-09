@@ -19,6 +19,7 @@ import { useAuth } from '@/lib/auth/use-auth';
 import { useI18n } from '@/lib/i18n/provider';
 import { useSocketEvent } from '@/lib/realtime/socket';
 import { cn } from '@/lib/utils';
+import { CrmAgentControls, CrmAgentSheet, CrmAgentSuggestion } from './crm-agent';
 
 const KEY = ['admin', 'crm'] as const;
 const ALL = '__all';
@@ -46,12 +47,15 @@ export function AdminCrm() {
     void qc.invalidateQueries({ queryKey: [...KEY, 'overview'] });
     if (e.conversationId === selected) void qc.invalidateQueries({ queryKey: [...KEY, 'conversation', selected] });
   });
-  useSocketEvent(SOCKET_EVENTS.CRM_CONVERSATION, () => void qc.invalidateQueries({ queryKey: [...KEY, 'list'] }));
+  useSocketEvent<{ conversationId?: string }>(SOCKET_EVENTS.CRM_CONVERSATION, (e) => {
+    void qc.invalidateQueries({ queryKey: [...KEY, 'list'] });
+    if (e?.conversationId && e.conversationId === selected) void qc.invalidateQueries({ queryKey: [...KEY, 'conversation', selected] });
+  });
 
   const o = overview.data;
   return (
     <>
-      <PageTitle title={c.title} />
+      <PageTitle title={c.title} aside={<CrmAgentSheet />} />
       {o && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {CRM_CHANNELS.map((ch) => (
@@ -64,6 +68,9 @@ export function AdminCrm() {
             {fill(c.counts, { open: f.number(o.open), unassigned: f.number(o.unassigned) })}
             {o.medianFirstReplyMin !== null && ` · ${fill(c.firstReply, { m: f.number(o.medianFirstReplyMin) })}`}
           </span>
+          {o.ai.configured && (o.ai.replies > 0 || o.ai.handoffs > 0) && (
+            <span className="w-full text-end text-muted-foreground">{fill(c.ai.stats, { replies: f.number(o.ai.replies), handoffs: f.number(o.ai.handoffs), aiOnly: f.number(o.ai.aiOnlyConversations) })}</span>
+          )}
         </div>
       )}
       <div className="grid min-h-[70dvh] items-stretch gap-4 xl:grid-cols-[320px_minmax(0,1fr)_300px]">
@@ -170,6 +177,7 @@ function Thread({ id }: { id: string }) {
         <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
           <bdi className="min-w-0 flex-1 truncate font-semibold">{d.contact.name || c.unknown}</bdi>
           <Chip tone={CHANNEL_TONE[conv.channel]}>{c.channels[conv.channel]}</Chip>
+          <CrmAgentControls detail={d} onChanged={refresh} />
           {conv.assigneeId === user?.id ? (
             <Button size="sm" variant="ghost" onClick={() => update.mutate({ assigneeId: null })}>
               {c.unassign}
@@ -212,6 +220,7 @@ function Thread({ id }: { id: string }) {
           <TemplateForm id={id} onSent={refresh} />
         ) : (
           <form className="border-t border-border p-3" onSubmit={(e) => (e.preventDefault(), draft.trim() && reply.mutate(draft.trim()))}>
+            <CrmAgentSuggestion detail={d} onUse={setDraft} onChanged={refresh} />
             <Label htmlFor="crm-reply" className="sr-only">
               {c.reply}
             </Label>
