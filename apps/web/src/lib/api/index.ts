@@ -22,6 +22,7 @@ export * from './all-access';
 export * from './progress';
 export * from './blog';
 export { aiAdminApi } from './ai';
+export { classroomApi, type ClassroomSnapshot, type BreakoutTicket } from './classroom';
 export { crmApi, chatWidgetApi, type WidgetMessage } from './crm';
 export { knowledgeAdminApi } from './knowledge';
 export { assistantApi } from './assistant';

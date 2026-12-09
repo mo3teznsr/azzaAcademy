@@ -41,6 +41,16 @@ export interface VideoGrant {
   /** Invisible to other participants (admin observers). */
   hidden?: boolean;
   metadata?: string;
+  /** When set, only these sources may be published (supersedes canPublish). */
+  publishSources?: PublishSource[];
+}
+/** What a participant may publish: mic, camera, screen. */
+export type PublishSource = 'microphone' | 'camera' | 'screen';
+export interface RoomParticipant {
+  identity: string;
+  name: string;
+  /** From the token metadata (`{ role }`): host, student or observer. */
+  role: string | null;
 }
 export interface RoomInfo {
   name: string;
@@ -66,7 +76,12 @@ export interface VideoProvider {
   removeParticipant(roomName: string, identity: string): Promise<void>;
   /** Grant/revoke publish (camera + mic) rights for a participant already in the room. */
   setCanPublish(roomName: string, identity: string, canPublish: boolean): Promise<void>;
+  /** Exactly which sources a participant already in the room may publish (empty = listen only). */
+  setPublishSources(roomName: string, identity: string, sources: PublishSource[]): Promise<void>;
+  listParticipants(roomName: string): Promise<RoomParticipant[]>;
   startRecording(roomName: string): Promise<{ egressId: string }>;
+  /** A small audio-only recording (OGG) for transcription and the AI recap. */
+  startAudioRecording(roomName: string): Promise<{ egressId: string }>;
   stopRecording(egressId: string): Promise<void>;
   parseWebhook(rawBody: string, authHeader: string | undefined): Promise<VideoWebhookEvent>;
 }
@@ -413,6 +428,8 @@ export interface LlmClient {
   chat(req: LlmChatRequest): Promise<LlmChatResult>;
   embed(req: { model: string; input: string[]; signal?: AbortSignal }): Promise<LlmEmbedResult>;
   listModels(signal?: AbortSignal): Promise<{ id: string; name: string | null }[]>;
+  /** Speech to text. Providers without it throw. */
+  transcribe(req: { model: string; file: { bytes: Uint8Array; fileName: string; contentType: string }; language?: string; signal?: AbortSignal }): Promise<{ text: string; usage: LlmUsage }>;
 }
 export interface LlmClientConfig {
   provider: 'VERCEL' | 'OPENROUTER' | 'OPENCODE' | 'OPENAI' | 'ANTHROPIC' | 'GOOGLE' | 'CUSTOM';

@@ -3,6 +3,7 @@ import type { Socket } from 'socket.io';
 import { AppError } from '../core/errors';
 import { rooms } from '../infrastructure/realtime/realtime';
 import type { SessionService } from '../modules/sessions/session.service';
+import type { ClassroomService } from '../modules/classroom/classroom.service';
 import type { Role } from '@azza/shared';
 
 type SocketUser = { id: string; name: string; email?: string; role: Role };
@@ -20,7 +21,7 @@ const sessionIdOf = (payload: unknown) =>
     : null;
 
 /** Classroom events. Every handler re-authorizes through SessionService (never trusts the client). */
-export function registerClassroomHandlers(socket: Socket, sessions: SessionService) {
+export function registerClassroomHandlers(socket: Socket, sessions: SessionService, classroom?: ClassroomService) {
   const user = socket.data.user as SocketUser;
   const inRoom = (sessionId: string) => socket.rooms.has(rooms.session(sessionId));
 
@@ -74,6 +75,33 @@ export function registerClassroomHandlers(socket: Socket, sessions: SessionServi
       return sessions.postChat(sessionId, user, parsed.data.body);
     }),
   );
+
+  if (classroom) {
+    socket.on(
+      SOCKET_EVENTS.SEND_REACTION,
+      handle(async (payload) => {
+        const sessionId = requireSessionId(payload);
+        requireJoined(sessionId);
+        return classroom.react(sessionId, (payload as { emoji?: unknown }).emoji, user as Parameters<ClassroomService['react']>[2]);
+      }),
+    );
+    socket.on(
+      SOCKET_EVENTS.WB_DRAW,
+      handle(async (payload) => {
+        const sessionId = requireSessionId(payload);
+        requireJoined(sessionId);
+        return classroom.draw(sessionId, (payload as { stroke?: unknown }).stroke, user as Parameters<ClassroomService['draw']>[2]);
+      }),
+    );
+    socket.on(
+      SOCKET_EVENTS.WB_UNDO,
+      handle(async (payload) => {
+        const sessionId = requireSessionId(payload);
+        requireJoined(sessionId);
+        return classroom.undo(sessionId, user as Parameters<ClassroomService['undo']>[1]);
+      }),
+    );
+  }
 
   socket.on(
     SOCKET_EVENTS.RAISE_HAND,

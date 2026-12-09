@@ -27,6 +27,7 @@ import { progressRoutes } from './modules/progress/progress.routes';
 import { adminFinanceRoutes, paymentRoutes } from './modules/payments/payments.routes';
 import { adminPayoutRoutes, teacherPayoutRoutes } from './modules/payouts/payout.routes';
 import { sessionRoutes } from './modules/sessions/session.routes';
+import { classroomRoutes } from './modules/classroom/classroom.routes';
 import { rescheduleRequestRoutes } from './modules/sessions/reschedule-request.routes';
 import { calendarFeedRoutes } from './modules/me/calendar.routes';
 import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/settings.routes';
@@ -135,6 +136,7 @@ export function createApp(container: Container) {
     .route('/me', meRoutes(services.me, services.notifications, services.calendar))
     .route('/me', progressRoutes(services.progress))
     .route('/stats', statsRoutes(services.stats))
+    .route('/sessions', classroomRoutes(services.classroom, services.recaps))
     .route('/sessions', sessionRoutes(services.sessions))
     .route('/reschedule-requests', rescheduleRequestRoutes(services.rescheduleRequests))
     // First: it answers admins too, which the TEACHER-only payout guard below would refuse.

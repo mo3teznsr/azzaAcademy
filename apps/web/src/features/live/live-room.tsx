@@ -35,7 +35,7 @@ import { Chip } from '@/components/brand/status-chip';
 import { SignalMark } from '@/components/brand/signal-mark';
 import { InitialsAvatar } from '@/components/brand/initials-avatar';
 import { ErrorState, LoadingBlock } from '@/components/brand/states';
-import { sessionsApi, type JoinTicket, type SessionDetail } from '@/lib/api';
+import { classroomApi, isWaitingTicket, sessionsApi, type BreakoutTicket, type JoinTicket, type SessionDetail } from '@/lib/api';
 import { ApiError } from '@/lib/api/client';
 import { qk } from '@/lib/query-keys';
 import { useForcedTheme } from '@/lib/theme/provider';
@@ -45,9 +45,14 @@ import { slate, timecode } from '@/lib/i18n/format';
 import { useNow } from '@/lib/use-now';
 import { cn } from '@/lib/utils';
 import { ChatPanel } from './chat-panel';
+import { HostControls, PollsPanel, ReactionButton, ReactionsOverlay } from './classroom-panels';
+import { useClassroom } from './use-classroom';
+import { Whiteboard } from './whiteboard';
 import { FeedbackCard } from './feedback-card';
 import { Stage } from './stage';
 import { useRoomRealtime, useSessionStatusFeed, type HandEntry } from './use-room-realtime';
+import { SOCKET_EVENTS } from '@azza/shared';
+import { useSocketEvent } from '@/lib/realtime/socket';
 import { ConnectionBanner, ConnectionLost, EdgeScreen, PermissionHelp, SelfPreview, SignalPortrait, WaitingForHost } from './edge-screens';
 import {
   edgeFromJoinError,
@@ -120,14 +125,33 @@ function Room({ session, mode }: { session: SessionDetail; mode: Mode }) {
   // Stable: LiveKit's usePreviewTracks re-creates the tracks whenever this callback changes.
   const onPreviewError = useCallback((err: Error) => setPreviewBlock(mediaBlockFrom(err)), []);
 
+  const [inWaitingRoom, setInWaitingRoom] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [breakout, setBreakout] = useState<BreakoutTicket | null>(null);
   const join = useMutation({
     mutationFn: () => sessionsApi.join(session.id),
     onSuccess: (tk) => {
       closing.current = false;
       setFatal(null);
       setLost(false);
+      setDenied(false);
+      if (isWaitingTicket(tk)) {
+        setInWaitingRoom(true);
+        return;
+      }
+      setInWaitingRoom(false);
       setTicket(tk);
     },
+  });
+  // The host's waiting room: join again once admitted.
+  useSocketEvent<{ sessionId: string }>(SOCKET_EVENTS.WAITING_ADMITTED, (e) => {
+    if (e.sessionId === session.id && inWaitingRoom) join.mutate();
+  });
+  useSocketEvent<{ sessionId: string }>(SOCKET_EVENTS.WAITING_DENIED, (e) => {
+    if (e.sessionId === session.id) {
+      setInWaitingRoom(false);
+      setDenied(true);
+    }
   });
   const { mutate: joinNow, isIdle: joinIdle } = join;
   const isHost = mode === 'host';
@@ -276,8 +300,19 @@ function Room({ session, mode }: { session: SessionDetail; mode: Mode }) {
             <ErrorState compact error={new ApiError(422, '', joinErrorMessage(join.error, { t, f }))} />
           )}
           {ticket && !ticket.serverUrl && <p className="text-sm text-peach-fg">{t.live.videoUnavailable}</p>}
+          {inWaitingRoom && (
+            <div role="status" className="flex items-center gap-3 rounded-[14px] border border-line bg-ink p-3.5 text-sm">
+              <span className="size-2 animate-pulse rounded-full bg-sun" aria-hidden />
+              {t.live.classroom.waitingForAdmit}
+            </div>
+          )}
+          {denied && (
+            <p role="alert" className="text-sm text-peach-fg">
+              {t.live.classroom.deniedBody}
+            </p>
+          )}
           <div className="flex flex-wrap gap-3">
-            {canJoin && (
+            {canJoin && !inWaitingRoom && (
               <Button size="lg" variant={isHost ? 'sun' : 'onair'} onClick={() => joinNow()} disabled={join.isPending}>
                 <Radio /> {join.isPending ? t.live.connecting : t.live.join}
               </Button>
@@ -291,11 +326,13 @@ function Room({ session, mode }: { session: SessionDetail; mode: Mode }) {
     );
   }
 
-  const publish = ticket.role !== 'observer' && ticket.canPublish;
+  const publish = ticket.role !== 'observer' && (breakout ? true : ticket.canPublish);
+  const active = breakout ?? ticket;
   return (
     <LiveKitRoom
-      serverUrl={ticket.serverUrl}
-      token={ticket.token}
+      key={active.token}
+      serverUrl={active.serverUrl}
+      token={active.token}
       connect
       audio={publish && mic}
       video={publish && cam}
@@ -319,7 +356,20 @@ function Room({ session, mode }: { session: SessionDetail; mode: Mode }) {
       }}
       onMediaDeviceFailure={(failure) => setRoomBlock(mediaBlockFromFailure(failure))}
     >
-      <InRoom session={session} ticket={ticket} onEnded={() => setLeft(true)} block={roomBlock} onDismissBlock={() => setRoomBlock(null)} />
+      <InRoom
+        session={session}
+        ticket={ticket}
+        onEnded={() => setLeft(true)}
+        block={roomBlock}
+        onDismissBlock={() => setRoomBlock(null)}
+        breakoutRoom={breakout?.room ?? null}
+        onBreakout={(tk) => {
+          // Switching rooms disconnects the current one on purpose.
+          closing.current = true;
+          setBreakout(tk);
+          setTimeout(() => (closing.current = false), 1500);
+        }}
+      />
       <RoomAudioRenderer />
     </LiveKitRoom>
   );
@@ -331,12 +381,16 @@ function InRoom({
   onEnded,
   block,
   onDismissBlock,
+  breakoutRoom,
+  onBreakout,
 }: {
   session: SessionDetail;
   ticket: JoinTicket;
   onEnded: () => void;
   block: MediaBlock | null;
   onDismissBlock: () => void;
+  breakoutRoom: number | null;
+  onBreakout: (ticket: BreakoutTicket | null) => void;
 }) {
   const { t, f, fill } = useI18n();
   const { user } = useAuth();
@@ -354,6 +408,21 @@ function InRoom({
   });
   const myHand = rt.hands.some((h) => h.userId === user?.id);
   const isHost = ticket.role === 'host';
+  const cls = useClassroom(session.id, user?.id);
+  const snap = cls.snapshot;
+  const [view, setView] = useState<'stage' | 'board'>('stage');
+  const openRoom = snap?.breakout.open ? snap.breakout.room : null;
+  const breakoutOpen = !!snap?.breakout.open;
+  // Students follow the host into and out of breakout rooms.
+  useEffect(() => {
+    if (isHost || ticket.role === 'observer') return;
+    if (openRoom && breakoutRoom !== openRoom) {
+      classroomApi.joinBreakout(session.id).then(onBreakout, (e: Error) => toast.error(e.message));
+    } else if (!breakoutOpen && breakoutRoom) onBreakout(null);
+  }, [openRoom, breakoutOpen, breakoutRoom, isHost, ticket.role, session.id, onBreakout]);
+  useEffect(() => {
+    if (cls.broadcast) toast(cls.broadcast, { duration: 10_000 });
+  }, [cls.broadcast]);
   const perms = useLocalParticipantPermissions();
   // Students start listen-only; the host's allow-speak updates LiveKit permissions live.
   const canPublish = ticket.role !== 'observer' && (perms?.canPublish ?? ticket.canPublish);
@@ -395,6 +464,8 @@ function InRoom({
         </div>
         <span className="ms-auto text-sm text-muted-foreground">{fill(t.live.inRoom, { n: f.number(participants.length) })}</span>
         {isHost && <Chip tone="sun">{t.studio.host.youAreHost}</Chip>}
+        {breakoutRoom && <Chip tone="sky">{fill(t.live.classroom.inRoom, { n: f.number(breakoutRoom) })}</Chip>}
+        {snap?.state.micsLocked && !isHost && <Chip>{t.live.classroom.micsLockedChip}</Chip>}
       </header>
       <ConnectionBanner state={linkBanner(state)} />
       {block && (
@@ -417,8 +488,23 @@ function InRoom({
         />
       )}
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
-        <div className="flex min-h-[40dvh] min-w-0 flex-1 flex-col">
-          <Stage hands={rt.hands} />
+        <div className="relative flex min-h-[40dvh] min-w-0 flex-1 flex-col gap-2">
+          {!breakoutRoom && (
+            <div className="flex gap-1 self-start rounded-xl bg-card p-1" role="tablist" aria-label={t.live.classroom.view}>
+              <Button role="tab" aria-selected={view === 'stage'} size="sm" variant={view === 'stage' ? 'sun' : 'ghost'} onClick={() => setView('stage')}>
+                {t.live.classroom.video}
+              </Button>
+              <Button role="tab" aria-selected={view === 'board'} size="sm" variant={view === 'board' ? 'sun' : 'ghost'} onClick={() => setView('board')}>
+                {t.live.classroom.whiteboard}
+              </Button>
+            </div>
+          )}
+          {view === 'board' && snap && !breakoutRoom ? (
+            <Whiteboard sessionId={session.id} board={snap.whiteboard} isHost={isHost} canDraw={isHost || snap.whiteboard.studentsCanDraw} onDraw={cls.draw} onUndo={cls.undo} />
+          ) : (
+            <Stage hands={rt.hands} />
+          )}
+          <ReactionsOverlay items={cls.reactions} />
         </div>
         <aside className="flex min-h-80 w-full flex-col rounded-2xl bg-card p-3 lg:w-[360px]">
           <Tabs defaultValue="chat" className="flex min-h-0 flex-1 flex-col">
@@ -426,6 +512,13 @@ function InRoom({
               <TabsTrigger value="chat">{t.live.chat}</TabsTrigger>
               <TabsTrigger value="people">{fill(t.live.people, { n: f.number(participants.length) })}</TabsTrigger>
               {isHost && <TabsTrigger value="hands">✋ {f.number(rt.hands.length)}</TabsTrigger>}
+              <TabsTrigger value="polls">{t.live.classroom.pollsTab}</TabsTrigger>
+              {isHost && (
+                <TabsTrigger value="controls">
+                  {t.live.classroom.controlsTab}
+                  {snap?.waiting?.length ? ` · ${f.number(snap.waiting.length)}` : ''}
+                </TabsTrigger>
+              )}
             </TabsList>
             <TabsContent value="chat" className="mt-3 flex min-h-0 flex-1 flex-col">
               <ChatPanel messages={rt.messages} onSend={rt.send} meId={user?.id} />
@@ -447,6 +540,14 @@ function InRoom({
                 <HandQueue sessionId={session.id} hands={rt.hands} />
               </TabsContent>
             )}
+            <TabsContent value="polls" className="mt-3 overflow-y-auto">
+              {snap && <PollsPanel sessionId={session.id} polls={snap.polls} isHost={isHost} />}
+            </TabsContent>
+            {isHost && (
+              <TabsContent value="controls" className="mt-3 overflow-y-auto">
+                {snap && <HostControls sessionId={session.id} snap={snap} />}
+              </TabsContent>
+            )}
           </Tabs>
         </aside>
       </div>
@@ -459,6 +560,7 @@ function InRoom({
             {isHost && <TrackToggle source={Track.Source.ScreenShare} className="lk-button !size-12 !rounded-full" aria-label={t.live.share} />}
           </>
         )}
+        {ticket.role !== 'observer' && <ReactionButton onReact={cls.react} />}
         {!isHost && (
           <Button variant={myHand ? 'sun' : 'secondary'} size="icon-lg" onClick={() => (myHand ? rt.lower() : rt.raise())} aria-label={myHand ? t.live.lowerHand : t.live.raiseHand} aria-pressed={myHand}>
             <Hand />

@@ -7,6 +7,9 @@ export const SOCKET_EVENTS = {
   SEND_CHAT: 'chat:send',
   RAISE_HAND: 'hand:raise',
   LOWER_HAND: 'hand:lower',
+  SEND_REACTION: 'reaction:send',
+  WB_DRAW: 'wb:draw',
+  WB_UNDO: 'wb:undo',
   // server → client
   CHAT_MESSAGE: 'chat:message',
   HAND_QUEUE: 'hand:queue',
@@ -16,6 +19,15 @@ export const SOCKET_EVENTS = {
   ROOM_STATS: 'admin:room-stats',
   CONVERSATION_MESSAGE: 'conversation:message',
   CONVERSATION_MESSAGE_DELETED: 'conversation:message-deleted',
+  // live classroom
+  REACTION: 'reaction',
+  CLASSROOM_STATE: 'classroom:state',
+  WAITING_LIST: 'waiting:list',
+  WAITING_ADMITTED: 'waiting:admitted',
+  WAITING_DENIED: 'waiting:denied',
+  WB_EVENT: 'wb:event',
+  POLL_UPDATE: 'poll:update',
+  BREAKOUT_UPDATE: 'breakout:update',
   CRM_MESSAGE: 'crm:message',
   CRM_CONVERSATION: 'crm:conversation',
 } as const;

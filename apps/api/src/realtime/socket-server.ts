@@ -33,7 +33,7 @@ export function attachSocketServer(httpServer: HttpServer, container: Container)
     const user = socket.data.user as { id: string; role: string };
     socket.join(rooms.user(user.id));
     socket.join(rooms.role(user.role));
-    registerClassroomHandlers(socket, services.sessions);
+    registerClassroomHandlers(socket, services.sessions, services.classroom);
   });
 
   adapters.realtime.attach(io);

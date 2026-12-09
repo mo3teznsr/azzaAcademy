@@ -98,6 +98,26 @@ OpenAI-compatible URL) and pick the model, plus an optional backup, for each tas
   backup model on a provider error, and writes each attempt to `AiUsage`.
 - Provider clients sit behind the `LlmClient` port: `OpenAiCompatibleClient`, `AnthropicClient`, and `FakeLlmClient` for tests.
 
+## Live classroom tools
+
+On top of the LiveKit room (`src/modules/classroom`, web `features/live`):
+
+- **Host controls** (`/sessions/:id/classroom/*`, host or admin observer): mute all students, lock students' mics and/or
+  cameras (LiveKit `canPublishSources`; a student given the floor gets mic + camera minus what is locked), and a
+  **waiting room** (students joining get `{ waiting: true }` until the host admits them; `waiting:admitted` tells them to
+  join again). Off by default, so older mobile clients are unaffected unless a host turns it on.
+- **Reactions** (`reaction:send`, rate-limited) float over the stage.
+- **Whiteboard**: strokes with 0–1 coordinates over Socket.IO (`wb:draw`, `wb:undo`, `wb:event`), pages, host-only clear
+  and page switching, optional student drawing. Saved as an SVG class file (Material) when the session ends.
+- **Polls** (`ClassPoll`, `ClassPollVote`): counts to everyone, voter names only to hosts on non-anonymous polls.
+- **Breakout rooms**: separate LiveKit rooms (`<room>-br-N`); students are moved in and back automatically; hosts can
+  message all rooms; optional timer.
+- **AI recap**: `start` also records audio only (OGG); when it lands (`egress_ended`), the `session-recaps` job
+  transcribes it (task `TRANSCRIPTION`), writes a summary + key points + quiz (task `CHAT`), posts the summary to the
+  batch as the teacher, saves the quiz as a draft and tells the teacher. Skipped until both models are assigned.
+- Classroom state (locks, waiting room, whiteboard, breakouts) is in memory per API process, like the hand queue; use one
+  API node for live classes or move it to Redis.
+
 ## CRM inbox
 
 **Admin › Inbox** (`src/modules/crm`, web `features/admin/crm.tsx`) gathers website chat, WhatsApp, Messenger and Instagram.
