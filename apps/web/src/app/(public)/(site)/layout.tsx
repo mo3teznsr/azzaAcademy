@@ -1,4 +1,5 @@
 import { PublicFooter, PublicHeader } from '@/components/shell/public-header';
+import { ChatWidget } from '@/features/chat-widget/chat-widget';
 
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -8,6 +9,7 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
         {children}
       </main>
       <PublicFooter />
+      <ChatWidget />
     </div>
   );
 }

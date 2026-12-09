@@ -424,6 +424,35 @@ export interface LlmClientFactory {
   create(config: LlmClientConfig): LlmClient;
 }
 
+export type CrmChannel = 'WEBSITE' | 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM';
+export interface CrmAttachment {
+  type: string;
+  url?: string;
+  name?: string;
+}
+/** A message a contact sent us on a channel (parsed from a webhook, or from the website widget). */
+export interface InboundMessage {
+  channel: CrmChannel;
+  externalUserId: string;
+  name: string | null;
+  text: string;
+  externalMessageId: string;
+  attachments: CrmAttachment[];
+  at: Date;
+}
+/** A delivery receipt for a message we sent (WhatsApp `statuses`). */
+export interface StatusUpdate {
+  externalMessageId: string;
+  status: string;
+  error: string | null;
+}
+/** Sends on one channel. Adapters: WhatsApp Cloud API, Page messaging (Messenger/Instagram), website (no-op). */
+export interface MessagingChannel {
+  readonly channel: CrmChannel;
+  readonly configured: boolean;
+  sendText(to: string, text: string): Promise<{ externalId: string | null }>;
+  sendTemplate?(to: string, template: { name: string; language: string; params: string[] }): Promise<{ externalId: string | null }>;
+}
 /** A file turned into Markdown for indexing. */
 export interface ConvertedDocument {
   markdown: string;

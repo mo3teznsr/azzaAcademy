@@ -12,6 +12,11 @@ import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-
 import { PrismaAiRepository } from './modules/ai/ai.repository';
 import { AiGateway } from './modules/ai/ai-gateway';
 import { AiSettingsService } from './modules/ai/ai-settings.service';
+import { PageMessagingChannel, UnconfiguredChannel, WebsiteChannel, WhatsAppChannel } from './infrastructure/messaging/meta';
+import { PrismaCrmRepository } from './modules/crm/crm.repository';
+import { CrmService } from './modules/crm/crm.service';
+import { CrmAgentService } from './modules/crm/agent/crm-agent.service';
+import { PrismaAgentSettingsRepository, PrismaCourseCatalog } from './modules/crm/agent/agent-data';
 import { MarkItDownConverter, PlainTextConverter } from './infrastructure/converter/document-converters';
 import { findUserByEmail, PrismaKnowledgeContent } from './modules/knowledge/knowledge-content';
 import { PrismaKnowledgeRepository } from './modules/knowledge/knowledge.repository';
@@ -176,6 +181,8 @@ export interface Adapters {
   llm?: LlmClientFactory;
   /** Encrypts saved AI keys; absent = built from AI_KEYS_ENCRYPTION_KEY. */
   secretBox?: SecretBox;
+  /** CRM channel senders; absent = built from the Meta settings. */
+  messaging?: Partial<Record<'WEBSITE' | 'WHATSAPP' | 'MESSENGER' | 'INSTAGRAM', import('./core/ports').MessagingChannel>>;
   /** Document → Markdown for the knowledge base; absent = MarkItDown when CONVERTER_URL is set, else text files only. */
   converter?: DocumentConverter;
 }
@@ -480,12 +487,47 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
   const secretBox = adapters.secretBox ?? createSecretBox(config);
   const aiGateway = new AiGateway(aiRepo, llm, secretBox, clock);
   const ai = new AiSettingsService(aiRepo, llm, secretBox, new PrismaAuditLog(db), aiGateway, clock);
+  // CRM inbox: website chat + Meta channels (each on only when its settings are present).
+  const v = config.META_GRAPH_VERSION;
+  const crm = new CrmService(
+    new PrismaCrmRepository(db),
+    {
+      WEBSITE: adapters.messaging?.WEBSITE ?? new WebsiteChannel(),
+      WHATSAPP:
+        adapters.messaging?.WHATSAPP ??
+        (config.WHATSAPP_PHONE_NUMBER_ID && config.WHATSAPP_ACCESS_TOKEN ? new WhatsAppChannel({ phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID, token: config.WHATSAPP_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('WHATSAPP')),
+      MESSENGER: adapters.messaging?.MESSENGER ?? (config.META_PAGE_ACCESS_TOKEN ? new PageMessagingChannel('MESSENGER', { token: config.META_PAGE_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('MESSENGER')),
+      INSTAGRAM:
+        adapters.messaging?.INSTAGRAM ??
+        (config.META_PAGE_ACCESS_TOKEN && config.META_INSTAGRAM_ACCOUNT_ID ? new PageMessagingChannel('INSTAGRAM', { token: config.META_PAGE_ACCESS_TOKEN, version: v }) : new UnconfiguredChannel('INSTAGRAM')),
+    },
+    realtime,
+    new PrismaAuditLog(db),
+    clock,
+  );
   // Knowledge base: app content + admin articles/files → chunks → hybrid search filtered by what each user can open.
   const converter =
     adapters.converter ?? (config.CONVERTER_URL && config.CONVERTER_TOKEN ? new MarkItDownConverter(config.CONVERTER_URL, config.CONVERTER_TOKEN) : new PlainTextConverter());
   const knowledge = new KnowledgeService(new PrismaKnowledgeRepository(db), new PrismaKnowledgeContent(db, adapters.storage), converter, adapters.storage, aiGateway, new PrismaAuditLog(db), clock);
   const findKnowledgeUser = (email: string) => findUserByEmail(db, email);
+  // CRM AI agent: answers inbound messages per channel mode, from the catalog and public knowledge; hands off to people.
+  const crmAgent = new CrmAgentService(
+    new PrismaCrmRepository(db),
+    crm,
+    new PrismaAgentSettingsRepository(db),
+    aiGateway,
+    knowledge,
+    new PrismaCourseCatalog(db, (f) => prices.inclusive(f), config.WEB_URL, () => clock.now()),
+    realtime,
+    notifications,
+    new PrismaAuditLog(db),
+    clock,
+  );
+  crm.onInbound(crmAgent.onInbound);
+  crm.setAgentStatus(() => crmAgent.configured());
   const services = {
+    crm,
+    crmAgent,
     ai,
     aiGateway,
     knowledge,

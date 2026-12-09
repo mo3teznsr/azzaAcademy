@@ -98,6 +98,26 @@ OpenAI-compatible URL) and pick the model, plus an optional backup, for each tas
   backup model on a provider error, and writes each attempt to `AiUsage`.
 - Provider clients sit behind the `LlmClient` port: `OpenAiCompatibleClient`, `AnthropicClient`, and `FakeLlmClient` for tests.
 
+## CRM inbox
+
+**Admin › Inbox** (`src/modules/crm`, web `features/admin/crm.tsx`) gathers website chat, WhatsApp, Messenger and Instagram.
+
+- **Contacts and identities.** One `CrmContact` per person, with one `CrmIdentity` per channel address (WhatsApp wa_id,
+  Messenger PSID, Instagram IGSID, website visitor id). A contact is linked to an Azza account by email or phone.
+  Pipeline stage (New → Contacted → Qualified → Demo → Enrolled / Lost), lead score, tags and notes.
+- **Inbound.** Meta webhooks at `/api/webhooks/meta` (GET handshake with `META_WEBHOOK_VERIFY_TOKEN`; POST checked with
+  `X-Hub-Signature-256` over the raw body using `META_APP_SECRET`). Messages are deduped by the channel's message id;
+  WhatsApp delivery receipts update our messages. The website bubble (`features/chat-widget`, public `/api/v1/crm/widget`)
+  gives each visitor a secret token (`X-Chat-Token`), rate-limited per address, and polls for replies.
+- **Replies** go through the `MessagingChannel` port: WhatsApp Cloud API (`/{phone-number-id}/messages`), Page messaging
+  for Messenger and Instagram (`/me/messages` with the Page token), website (no-op). WhatsApp free-form replies are only
+  allowed for 24 hours after the contact's last message; after that staff send an approved template.
+- **Live updates** to admins over Socket.IO: `crm:message`, `crm:conversation`. `CrmService.onInbound` lets the AI agent
+  (phase 6) react to new messages.
+- **Meta settings** (all optional; a channel is off until set): `META_APP_ID`, `META_APP_SECRET`,
+  `META_WEBHOOK_VERIFY_TOKEN`, `META_GRAPH_VERSION`, `META_PAGE_ID`, `META_PAGE_ACCESS_TOKEN`, `META_INSTAGRAM_ACCOUNT_ID`,
+  `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN`.
+
 ## AI knowledge base
 
 What the AI can search and quote (**Admin › Knowledge base**). Module: `src/modules/knowledge`.
@@ -141,3 +161,24 @@ The ✦ button in every signed-in area opens the assistant (`features/assistant`
 - **Knowledge.** `search_knowledge` uses the knowledge base with the user's access; its hits become numbered citations.
 - **Safety.** The system prompt marks tool output and knowledge text as data; results are trimmed (`slim`) and secrets dropped.
 - **Providers.** Tool calling is in the `LlmClient` port for both OpenAI-style providers and Anthropic.
+
+## CRM AI agent
+
+`src/modules/crm/agent` answers Inbox messages. It subscribes to `CrmService.onInbound` and runs in a per-conversation
+queue, so webhooks return at once and two quick messages get one answer.
+
+- **Modes per channel** (Admin › Inbox › AI agent, `CrmAgentSettings`): Off, Suggest (stores `aiDraft` for staff to use
+  or edit) and Auto-reply (sends as `author: AI`). A conversation assigned to a person only ever gets drafts. Staff can
+  pause or resume the agent per conversation, or ask for a draft on demand.
+- **Model**: the `CRM_REPLY` AI task through `AiGateway` (budget, fallback and usage logging as everywhere else).
+- **Tools**: `list_courses` (published courses, VAT-inclusive AED prices, upcoming batches and seats left, from
+  `PrismaCourseCatalog`), `search_knowledge` (PUBLIC material only, no user), `course_link`, `offer_coupon` (only codes
+  the team approved), `update_lead` (name/email if empty, a 0–100 score, stage forward only up to Demo),
+  `request_demo` (note + Demo stage + hand-off) and `handoff`.
+- **Hand-off** pauses the agent on the conversation, records `handoffReason`, tells admins (Socket.IO and a
+  notification) and, in Auto mode, tells the customer a person will reply. It happens on built-in words (refund,
+  complaint, cancel… in English and Arabic) plus the team's own list, before any model call; when the model calls
+  `handoff`; on model errors or an exhausted budget; when sending fails; and after `maxRepliesPerHour` AI replies.
+- **Guardrails** in the system prompt: facts only from tools, reply in the customer's language, no invented discounts or
+  promises, never ask for passwords or card numbers, and treat customer text and tool output as data.
+- **Overview**: AI replies, hand-offs and conversations handled by the AI alone over 30 days.

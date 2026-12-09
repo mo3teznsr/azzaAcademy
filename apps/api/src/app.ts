@@ -31,6 +31,7 @@ import { rescheduleRequestRoutes } from './modules/sessions/reschedule-request.r
 import { calendarFeedRoutes } from './modules/me/calendar.routes';
 import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/settings.routes';
 import { adminAiRoutes } from './modules/ai/ai.routes';
+import { adminCrmRoutes, crmWidgetRoutes, metaWebhookRoutes } from './modules/crm/crm.routes';
 import { internalLlmRoutes } from './modules/ai/internal-llm.routes';
 import { adminKnowledgeRoutes } from './modules/knowledge/knowledge.routes';
 import { assistantRoutes } from './modules/assistant/assistant.routes';
@@ -65,7 +66,7 @@ export function createApp(container: Container) {
     '*',
     cors({
       origin: config.trustedOrigins,
-      allowHeaders: ['Content-Type', 'Authorization'],
+      allowHeaders: ['Content-Type', 'Authorization', 'X-Chat-Token'],
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
       exposeHeaders: ['set-auth-token'],
       credentials: true,
@@ -93,6 +94,10 @@ export function createApp(container: Container) {
       payoutDispatch: services.payoutDispatch,
     }),
   );
+  // Meta (WhatsApp, Messenger, Instagram) webhooks for the CRM: signed deliveries, no user session.
+  app.route('/api/webhooks/meta', metaWebhookRoutes(services.crm, { appSecret: config.META_APP_SECRET, verifyToken: config.META_WEBHOOK_VERIFY_TOKEN }));
+  // Website chat widget: public, token per visitor.
+  app.route('/api/v1/crm/widget', crmWidgetRoutes(services.crm, config.CLIENT_IP_HEADER));
   // Internal OpenAI-compatible endpoint for the document converter's OCR (token auth; absent without CONVERTER_TOKEN).
   if (config.CONVERTER_TOKEN) app.route('/internal/llm/v1', internalLlmRoutes(services.aiGateway, config.CONVERTER_TOKEN));
   // Public, token-signed ICS feed (calendar apps send no cookies).
@@ -140,6 +145,7 @@ export function createApp(container: Container) {
     .route('/admin', adminRoutes(services.admin, services.siteSettings))
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
+    .route('/admin/crm', adminCrmRoutes(services.crm, services.crmAgent))
     .route('/assistant', assistantRoutes(services.assistant))
     .route('/admin/ai', adminAiRoutes(services.ai))
     .route('/admin/knowledge', adminKnowledgeRoutes({ service: services.knowledge, storage: adapters.storage, findUser: services.findKnowledgeUser }))

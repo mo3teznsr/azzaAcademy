@@ -16,6 +16,8 @@ export const SOCKET_EVENTS = {
   ROOM_STATS: 'admin:room-stats',
   CONVERSATION_MESSAGE: 'conversation:message',
   CONVERSATION_MESSAGE_DELETED: 'conversation:message-deleted',
+  CRM_MESSAGE: 'crm:message',
+  CRM_CONVERSATION: 'crm:conversation',
 } as const;
 
 export interface ChatMessageEvent {
