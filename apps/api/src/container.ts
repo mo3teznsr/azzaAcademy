@@ -6,7 +6,12 @@ import { BetterAuthUserProvisioner, InviteRegistry } from './auth/user-provision
 import { msUntilUtcHour, type Job } from './jobs/scheduler';
 import { mediaConvertConfigured, resolveCloudFrontSigning, tabbyConfigured, type AppConfig } from './core/config';
 import { fileURLToPath } from 'node:url';
-import type { AppleSignedDataVerifier, Clock, FileStorage, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
+import type { AppleSignedDataVerifier, Clock, FileStorage, LlmClientFactory, Mailer, MediaUrlSigner, PaymentGateway, PushNotifier, TabbyGateway, VideoProvider, VideoTranscoder } from './core/ports';
+import { HttpLlmClientFactory } from './infrastructure/ai/llm-clients';
+import { createSecretBox, type SecretBox } from './infrastructure/crypto/secret-box';
+import { PrismaAiRepository } from './modules/ai/ai.repository';
+import { AiGateway } from './modules/ai/ai-gateway';
+import { AiSettingsService } from './modules/ai/ai-settings.service';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -157,6 +162,10 @@ export interface Adapters {
   transcoder?: VideoTranscoder;
   /** CloudFront signed URLs for lesson videos and streams; absent = URLs are served as stored. */
   urlSigner?: MediaUrlSigner;
+  /** AI provider clients; absent = real HTTP clients (tests pass fakes). */
+  llm?: LlmClientFactory;
+  /** Encrypts saved AI keys; absent = built from AI_KEYS_ENCRYPTION_KEY. */
+  secretBox?: SecretBox;
 }
 
 /** `apps/api/uploads/` regardless of the process cwd. */
@@ -376,7 +385,7 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
 
   const subscriptionRepo = new PrismaSubscriptionRepository(db);
   const allAccessRepo = new PrismaAllAccessRepository(db);
-  const allAccessPlan = new AllAccessPlanService(allAccessRepo, payments);
+  const allAccessPlan = new AllAccessPlanService(allAccessRepo, payments, (f) => prices.inclusive(f));
   const allAccessEarnings = new AllAccessEarningsService(allAccessRepo, new EarningsCalculator(), settings, clock, async () => (await rules()).earningHoldDays);
   const subscriptions = new SubscriptionService(
     subscriptionRepo,
@@ -417,7 +426,7 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
 
   const meService = new MeService(new PrismaMeRepository(db), clock, lifecycle, adapters.storage, currencies);
   const certificates = new CertificateService(new PrismaCertificateRepository(db), new CertificateCodeGenerator(), undefined, notifications, config.WEB_URL);
-  const courses = new CourseService(courseRepo, notifications, clock, categories, payments, appStoreSync);
+  const courses = new CourseService(courseRepo, notifications, clock, categories, payments, appStoreSync, (f) => prices.inclusive(f));
   resyncRecordedPrices = async () => {
     const r = await courses.resyncRecordedStripePrices();
     await allAccessPlan.resyncStripePrices().catch((e) => console.error('[stripe] re-syncing the all-access prices failed', e));
@@ -453,7 +462,15 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     vatPercentNow,
   );
   const progress = new ProgressService(new PrismaProgressRepository(db), notifications, clock, config.WEB_URL);
+  // AI: admin-chosen providers and keys; every feature calls through the gateway (budget, limits, fallback, usage).
+  const aiRepo = new PrismaAiRepository(db);
+  const llm = adapters.llm ?? new HttpLlmClientFactory();
+  const secretBox = adapters.secretBox ?? createSecretBox(config);
+  const aiGateway = new AiGateway(aiRepo, llm, secretBox, clock);
+  const ai = new AiSettingsService(aiRepo, llm, secretBox, new PrismaAuditLog(db), aiGateway, clock);
   const services = {
+    ai,
+    aiGateway,
     settings,
     siteSettings,
     currencies,
@@ -461,7 +478,7 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     courses,
     categories,
     reviews: new ReviewService(new PrismaReviewRepository(db), notifications, () => clock.now()),
-    savedCourses: new SavedCourseService(db),
+    savedCourses: new SavedCourseService(db, (f) => prices.inclusive(f)),
     blog: new BlogService(new PrismaBlogRepository(db), () => clock.now()),
     instructorApplications: new InstructorApplicationService(new PrismaApplicationRepository(db), notifications, () => clock.now()),
     batches: new BatchService(batchRepo, courseRepo, new ScheduleGenerator(), access, notifications, clock, appStoreSync),
