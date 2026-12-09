@@ -46,6 +46,8 @@ const toOpenAiContent = (m: LlmMessage) =>
     ? m.content
     : m.content.map((p) => (p.type === 'text' ? { type: 'text', text: p.text } : { type: 'image_url', image_url: { url: p.url } }));
 
+const OPENAI_COMPATIBLE_APIS = ['chat-completions', 'embeddings'];
+
 /** OpenAI Chat Completions, embeddings and model list — Vercel AI Gateway, OpenRouter, OpenCode, OpenAI, Gemini, custom. */
 export class OpenAiCompatibleClient implements LlmClient {
   constructor(
@@ -96,9 +98,11 @@ export class OpenAiCompatibleClient implements LlmClient {
   async listModels(signal?: AbortSignal) {
     // OpenCode lists models outside its OpenAI-compatible path.
     const url = this.config.provider === 'OPENCODE' && /opencode\.ai\/inference\/openai\/v1\/?$/.test(this.config.baseUrl) ? 'https://opencode.ai/inference/v1/models' : joinUrl(this.config.baseUrl, 'models');
-    const body = (await call(this.fetchFn, url, { method: 'GET', headers: this.headers() }, signal)) as { data?: { id?: unknown; name?: unknown }[] } | null;
+    const body = (await call(this.fetchFn, url, { method: 'GET', headers: this.headers() }, signal)) as { data?: { id?: unknown; name?: unknown; api?: unknown }[] } | null;
     return (body?.data ?? [])
-      .filter((m): m is { id: string; name?: unknown } => typeof m.id === 'string')
+      .filter((m): m is { id: string; name?: unknown; api?: unknown } => typeof m.id === 'string')
+      // OpenCode tags each model with the API family that serves it; only Chat Completions and embeddings work through this client.
+      .filter((m) => !m.api || typeof m.api !== 'object' || OPENAI_COMPATIBLE_APIS.some((k) => k in (m.api as object)))
       .map((m) => ({ id: m.id.replace(/^models\//, ''), name: typeof m.name === 'string' ? m.name : null }));
   }
 }

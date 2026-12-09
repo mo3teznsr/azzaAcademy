@@ -183,8 +183,16 @@ describe('HTTP clients', () => {
     expect(err.message).not.toContain('or-secret-key');
   });
 
-  test('OpenCode lists models from its catalog URL', async () => {
-    const f = fakeFetch(() => ({ body: { data: [{ id: 'kimi-k3', name: 'Kimi K3' }] } }));
+  test('OpenCode lists models from its catalog URL, only those served by Chat Completions or embeddings', async () => {
+    const f = fakeFetch(() => ({
+      body: {
+        data: [
+          { id: 'kimi-k3', name: 'Kimi K3', api: { 'chat-completions': { base_url: 'x' } } },
+          { id: 'claude-x', name: 'Claude', api: { messages: { base_url: 'x' } } },
+          { id: 'gpt-x', name: 'GPT', api: { responses: { base_url: 'x' } } },
+        ],
+      },
+    }));
     const client = new OpenAiCompatibleClient({ provider: 'OPENCODE', apiKey: 'oc', baseUrl: 'https://opencode.ai/inference/openai/v1' }, f.fn);
     expect(await client.listModels()).toEqual([{ id: 'kimi-k3', name: 'Kimi K3' }]);
     expect(f.calls[0]!.url).toBe('https://opencode.ai/inference/v1/models');
