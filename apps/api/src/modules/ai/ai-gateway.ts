@@ -50,6 +50,11 @@ export class AiGateway {
     return !!(await this.repo.getAssignment(task));
   }
 
+  /** The main model assigned to a task (null when none). Embeddings are tagged with it, so a model change re-indexes. */
+  async modelFor(task: AiTask): Promise<string | null> {
+    return (await this.repo.getAssignment(task))?.model ?? null;
+  }
+
   async chat(task: AiTask, req: Omit<LlmChatRequest, 'model'>, ctx: AiCallContext): Promise<AiCallMeta & { text: string }> {
     return this.run(task, ctx, async (client, model) => {
       const r = await client.chat({ ...req, model });

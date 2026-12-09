@@ -19,6 +19,7 @@ import {
   Receipt,
   Settings,
   Bot,
+  LibraryBig,
   Tags,
   Users,
   Wallet,
@@ -119,6 +120,7 @@ export const adminNav = (t: Dictionary): NavGroup[] => [
     items: [
       { href: '/admin/translations', label: t.nav.admin.translations, icon: Languages },
       { href: '/admin/ai', label: t.nav.admin.ai, icon: Bot },
+      { href: '/admin/knowledge', label: t.nav.admin.knowledge, icon: LibraryBig },
       { href: '/admin/settings', label: t.nav.admin.settings, icon: Settings },
     ],
   },
