@@ -37,10 +37,17 @@ Next.js web (shadcn/radix), Flutter mobile, LiveKit for live classes, Socket.IO 
 
 **Ingestion pipeline** (background jobs; reuse the existing job/cron pattern):
 1. Sources: course materials, lesson transcripts, uploaded PDFs/images, blog, FAQ/help, policies, admin-written knowledge articles.
-2. **OCR**: scanned PDFs and images → text (vision model through the provider port, or a dedicated OCR provider — see questions).
-3. **Chunking** (by headings, ~500–800 tokens, overlap) with metadata: course, lesson, language (AR/EN), visibility (public / enrolled / staff-only).
+2. **Convert to Markdown with [MarkItDown](https://github.com/microsoft/markitdown)** (see "Document conversion" below): PDF, Word, PowerPoint, Excel, images, HTML, EPUB → Markdown that keeps headings, lists and tables. Scanned pages and embedded images are read by a vision model (the `markitdown-ocr` plugin).
+3. **Chunking** by Markdown headings (~500–800 tokens, overlap) with metadata: course, lesson, language (AR/EN), visibility (public / enrolled / staff-only).
 4. **Embeddings** → stored in Postgres with **pgvector** (`KnowledgeChunk.embedding vector(N)`, HNSW index). No new database to run.
 5. Re-index on content change; deletion removes chunks.
+
+**Document conversion (MarkItDown sidecar):**
+- MarkItDown is Python, the API is Bun, so it runs as a small **internal service** (`apps/converter`: FastAPI + `markitdown[all]` + `markitdown-ocr`, one Docker image, non-root, on the private network only). The API talks to it through a new `DocumentConverter` port: `MarkItDownConverter` (HTTP), `PlainTextConverter` (txt/md/html when no sidecar is configured) and `FakeDocumentConverter` for tests. Config: `CONVERTER_URL` + `CONVERTER_TOKEN`; unset = only plain-text sources are indexed, so the app still runs without it.
+- **No provider keys in the sidecar.** MarkItDown's OCR needs an OpenAI-compatible client; we point it at an internal endpoint on our API (`POST /internal/llm/v1/chat/completions`, shared-token auth, not exposed publicly) that forwards to `AiGateway` with task `OCR`. So OCR uses the admin's chosen OCR model, with its backup, and counts toward the budget and the usage log like every other AI call.
+- **Safe input:** the API sends the file bytes (from S3) rather than a URL, so the converter never fetches remote addresses (no SSRF). Size limit (e.g. 50 MB) and page limit per file, timeout per job, one retry, then the source is marked failed with the reason shown to the admin.
+- **Optional higher accuracy:** MarkItDown can use Azure Document Intelligence (`prebuilt-layout`, good with Arabic and tables). Offered later as an admin toggle for the OCR task if vision-model quality on Arabic scans is not good enough.
+- **Arabic risk:** text pulled straight from some Arabic PDFs comes out in the wrong order or with broken letter shapes. The eval set includes Arabic PDFs (digital and scanned); if a page's extracted text fails a simple Arabic sanity check, that page is re-run through vision OCR.
 
 **Retrieval:** hybrid search (pgvector similarity + Postgres full-text, merged with reciprocal-rank fusion), filtered by **what the asking user may see** (enrollment, role, org). Answers carry citations (lesson / page links).
 
@@ -108,7 +115,7 @@ Proposed for teachers:
 | Topic | Decision | Consequence for the build |
 |-------|----------|---------------------------|
 | AI keys & billing | **Platform keys only** | One admin settings screen; global budget cap + per-user daily limits; no per-org keys. |
-| OCR & vectors | **LLM provider (vision) + pgvector** | Add `pgvector` extension migration; no new infrastructure. |
+| OCR & vectors | **LLM provider (vision) + pgvector**; files converted with **MarkItDown** (added 2026-12-09) | Add `pgvector` extension migration. One new internal service (`apps/converter`, MarkItDown in Docker); its OCR calls go back through `AiGateway`, so it holds no keys. |
 | CRM agent autonomy | **Auto-reply from day one** | Handoff rules, confidence threshold and a per-channel kill switch are required for launch, not later. Prices/dates/coupons only from tools. |
 | Meta channels | **Meta Business, WhatsApp number, page and IG ready** | WhatsApp, Messenger and Instagram all in phase 5 (no website-only first step). Needs Meta app review for `pages_messaging`, `instagram_manage_messages`, `whatsapp_business_messaging`. |
 | Student assistant | **Full help + acts for the user within their role** | No tutor-mode restriction. The agent can do anything the user could do in the app (enroll, reschedule, submit, message…). |
