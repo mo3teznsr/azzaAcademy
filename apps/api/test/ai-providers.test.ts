@@ -309,11 +309,18 @@ describe('AiGateway', () => {
     await expect(ask(gateway)).rejects.toMatchObject({ code: 'AI_NOT_CONFIGURED' });
   });
 
-  test('both failing is a 502 with the provider message', async () => {
+  test('both failing is a 503 with the provider message', async () => {
     const ctx = build({ clients: { k1: new FakeLlmClient({ fail: '500: boom' }) } });
     const c = await ctx.service.createCredential({ provider: 'OPENAI', label: 'x', apiKey: 'k1' }, admin);
     await ctx.service.assign('CHAT', { credentialId: c.id, model: 'm' }, admin);
-    await expect(ctx.gateway.chat('CHAT', { messages: [{ role: 'user', content: 'x' }] }, { userId: null })).rejects.toMatchObject({ status: 502, code: 'AI_PROVIDER_ERROR', details: { detail: '500: boom' } });
+    await expect(ctx.gateway.chat('CHAT', { messages: [{ role: 'user', content: 'x' }] }, { userId: null })).rejects.toMatchObject({ status: 503, code: 'AI_PROVIDER_ERROR', details: { detail: '500: boom' } });
+  });
+
+  test('a provider usage limit is a 429 the user can understand', async () => {
+    const ctx = build({ clients: { k1: new FakeLlmClient({ fail: '429: Free usage limit reached', failStatus: 429 }) } });
+    const c = await ctx.service.createCredential({ provider: 'OPENAI', label: 'x', apiKey: 'k1' }, admin);
+    await ctx.service.assign('CHAT', { credentialId: c.id, model: 'm' }, admin);
+    await expect(ctx.gateway.chat('CHAT', { messages: [{ role: 'user', content: 'x' }] }, { userId: null })).rejects.toMatchObject({ status: 429, code: 'AI_PROVIDER_LIMIT', details: { detail: '429: Free usage limit reached' } });
   });
 
   test('the monthly budget stops calls; last month does not count', async () => {

@@ -150,6 +150,8 @@ const en = {
     notHelpful: 'Not helpful',
     notConfigured: 'The assistant isn’t set up yet. An admin can choose a model in Admin › AI.',
     limit: 'You reached today’s assistant limit. Try again tomorrow.',
+    providerLimit: 'The AI provider’s usage limit is reached. An admin can check the plan or add a backup model in Admin › AI.',
+    providerError: 'The AI provider couldn’t answer. Try again in a moment.',
     tools: {
       search_knowledge: 'Azza material',
       my_schedule: 'your schedule',
@@ -2543,6 +2545,7 @@ const en = {
         AI_BUDGET_REACHED: 'The monthly AI budget is used up.',
         AI_DAILY_LIMIT: 'Today’s request limit is reached.',
         AI_PROVIDER_ERROR: 'The provider couldn’t answer.',
+        AI_PROVIDER_LIMIT: 'The provider’s usage limit is reached.',
         AI_ENCRYPTION_KEY_MISSING: 'Set AI_KEYS_ENCRYPTION_KEY on the server before saving keys.',
         AI_NO_EMBEDDINGS: 'This provider can’t create embeddings. Pick another one.',
       },

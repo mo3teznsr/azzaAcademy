@@ -103,7 +103,11 @@ export class AiGateway {
       }
     }
     const detail = lastError instanceof LlmProviderError ? lastError.message : null;
-    throw new AppError('The AI provider could not answer. Try again in a moment.', 502, 'AI_PROVIDER_ERROR', detail ? { detail } : undefined);
+    // Never 502/504: Cloudflare swaps those for its own page without CORS headers, so the browser only sees a network error.
+    if (lastError instanceof LlmProviderError && lastError.status === 429) {
+      throw new AppError('The AI provider’s usage limit is reached. An admin can check the plan or add a backup model in Admin › AI.', 429, 'AI_PROVIDER_LIMIT', { detail });
+    }
+    throw new AppError('The AI provider could not answer. Try again in a moment.', 503, 'AI_PROVIDER_ERROR', detail ? { detail } : undefined);
   }
 
   private async checkLimits(ctx: AiCallContext) {

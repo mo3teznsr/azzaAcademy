@@ -242,25 +242,25 @@ export class HttpLlmClientFactory implements LlmClientFactory {
 /** Deterministic client for tests and keyless development: echoes the last user message, embeds by character codes. */
 export class FakeLlmClient implements LlmClient {
   calls: LlmChatRequest[] = [];
-  constructor(private readonly opts: { fail?: string; dimensions?: number; models?: string[] } = {}) {}
+  constructor(private readonly opts: { fail?: string; failStatus?: number; dimensions?: number; models?: string[] } = {}) {}
 
   async chat(req: LlmChatRequest): Promise<LlmChatResult> {
     this.calls.push(req);
-    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, 500);
+    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, this.opts.failStatus ?? 500);
     const last = [...req.messages].reverse().find((m) => m.role === 'user');
     const text = typeof last?.content === 'string' ? last.content : (last?.content.map((p) => (p.type === 'text' ? p.text : '[image]')).join(' ') ?? '');
     return { text: `echo: ${text}`, usage: { inputTokens: text.length, outputTokens: text.length + 6 } };
   }
 
   async embed(req: { model: string; input: string[] }): Promise<LlmEmbedResult> {
-    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, 500);
+    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, this.opts.failStatus ?? 500);
     const dims = this.opts.dimensions ?? 8;
     const vectors = req.input.map((s) => Array.from({ length: dims }, (_, i) => (s.charCodeAt(i % Math.max(s.length, 1)) || 0) / 255));
     return { vectors, usage: { inputTokens: req.input.join('').length, outputTokens: 0 } };
   }
 
   async transcribe(req: { file: { bytes: Uint8Array; fileName: string } }) {
-    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, 500);
+    if (this.opts.fail) throw new LlmProviderError(this.opts.fail, this.opts.failStatus ?? 500);
     const text = new TextDecoder().decode(req.file.bytes);
     return { text, usage: { inputTokens: 0, outputTokens: text.length } };
   }

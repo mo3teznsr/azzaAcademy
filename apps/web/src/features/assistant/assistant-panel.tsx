@@ -58,6 +58,8 @@ function AssistantChat() {
   const errorText = (e: unknown) => {
     if (e instanceof ApiError && e.code === 'AI_NOT_CONFIGURED') return a.notConfigured;
     if (e instanceof ApiError && e.code === 'AI_DAILY_LIMIT') return a.limit;
+    if (e instanceof ApiError && e.code === 'AI_PROVIDER_LIMIT') return a.providerLimit;
+    if (e instanceof ApiError && e.code === 'AI_PROVIDER_ERROR') return a.providerError;
     return e instanceof Error ? e.message : String(e);
   };
 
