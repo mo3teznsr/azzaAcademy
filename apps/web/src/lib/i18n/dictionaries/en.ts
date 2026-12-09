@@ -121,6 +121,7 @@ const en = {
     failed: 'Couldn’t send. Try again.',
     tooFast: 'Too many messages. Wait a moment.',
     privacy: 'Your messages are kept to help you. See our privacy policy.',
+  },
   assistant: {
     open: 'Open the Azza assistant',
     title: 'Assistant',
