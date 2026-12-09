@@ -1884,3 +1884,90 @@ model BlogPostCourse {
   @@id([postId, courseId])
   @@index([courseId])
 }
+
+// ───────────────────────── AI providers ─────────────────────────
+
+enum AiProvider {
+  VERCEL
+  OPENROUTER
+  OPENCODE
+  OPENAI
+  ANTHROPIC
+  GOOGLE
+  CUSTOM
+}
+
+/// What an AI call is for; each task is served by one assigned model (plus an optional fallback).
+enum AiTask {
+  CHAT
+  ASSISTANT
+  CRM_REPLY
+  EMBEDDING
+  OCR
+  GRADING
+}
+
+/// An admin-added provider API key. The key is stored encrypted (AES-256-GCM, `AI_KEYS_ENCRYPTION_KEY`) and never returned;
+/// only its last four characters are shown.
+model AiProviderCredential {
+  id             String              @id @default(cuid())
+  provider       AiProvider
+  label          String
+  /// Overrides the provider's default base URL (required for CUSTOM).
+  baseUrl        String?
+  /// `v1.<iv>.<tag>.<ciphertext>`, all base64url.
+  encryptedKey   String
+  keyLast4       String
+  enabled        Boolean             @default(true)
+  lastTestedAt   DateTime?
+  lastTestOk     Boolean?
+  lastTestError  String?
+  createdById    String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  assignments    AiModelAssignment[] @relation("AiPrimary")
+  fallbacks      AiModelAssignment[] @relation("AiFallback")
+  usage          AiUsage[]
+}
+
+/// Which credential and model serve a task, with optional prices (fils per million tokens) so spend counts toward the budget.
+model AiModelAssignment {
+  task                 AiTask                @id
+  credentialId         String
+  credential           AiProviderCredential  @relation("AiPrimary", fields: [credentialId], references: [id], onDelete: Restrict)
+  model                String
+  fallbackCredentialId String?
+  fallbackCredential   AiProviderCredential? @relation("AiFallback", fields: [fallbackCredentialId], references: [id], onDelete: SetNull)
+  fallbackModel        String?
+  inputPriceFilsPerM   Int                   @default(0)
+  outputPriceFilsPerM  Int                   @default(0)
+  updatedAt            DateTime              @updatedAt
+}
+
+/// Spend limits for AI (one row, id "default"); null = no limit.
+model AiSettings {
+  id                String   @id @default("default")
+  monthlyBudgetFils Int?
+  userDailyRequests Int?
+  updatedAt         DateTime @updatedAt
+}
+
+/// One AI call: tokens, cost and outcome. Spend and per-user limits are counted from here.
+model AiUsage {
+  id           String                @id @default(cuid())
+  task         AiTask
+  credentialId String?
+  credential   AiProviderCredential? @relation(fields: [credentialId], references: [id], onDelete: SetNull)
+  model        String
+  userId       String?
+  inputTokens  Int                   @default(0)
+  outputTokens Int                   @default(0)
+  costFils     Int                   @default(0)
+  ok           Boolean
+  error        String?
+  durationMs   Int                   @default(0)
+  createdAt    DateTime              @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}

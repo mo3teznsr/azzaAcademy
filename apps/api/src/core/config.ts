@@ -63,6 +63,13 @@ const envSchema = z.object({
   LIVEKIT_API_SECRET: z.string().optional(),
 
   /**
+   * Encrypts the AI provider API keys admins save (32 bytes, base64 or 64 hex chars; `openssl rand -base64 32`). Required in
+   * production to save keys; elsewhere a key derived from BETTER_AUTH_SECRET is used when unset. Changing it makes saved keys
+   * unreadable (re-enter them).
+   */
+  AI_KEYS_ENCRYPTION_KEY: z.string().optional(),
+
+  /**
    * Adaptive streaming of lesson videos through AWS Elemental MediaConvert (optional; off unless the role ARN is set and
    * S3 storage is on — lessons then play their uploaded MP4). See `MediaConvertTranscoder` and docs/ARCHITECTURE.md for
    * the setup. Outputs go to `<S3_BUCKET>/<STREAMS_PREFIX>/…` and play through `CLOUDFRONT_URL`.

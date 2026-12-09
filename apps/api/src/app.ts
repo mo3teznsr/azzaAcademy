@@ -30,6 +30,7 @@ import { sessionRoutes } from './modules/sessions/session.routes';
 import { rescheduleRequestRoutes } from './modules/sessions/reschedule-request.routes';
 import { calendarFeedRoutes } from './modules/me/calendar.routes';
 import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/settings.routes';
+import { adminAiRoutes } from './modules/ai/ai.routes';
 import { adminCurrencyRoutes, currencyRoutes } from './modules/currencies/currency.routes';
 import { adminReportRoutes } from './modules/reports/report.routes';
 import { statsRoutes } from './modules/stats/stats.routes';
@@ -134,6 +135,7 @@ export function createApp(container: Container) {
     .route('/admin', adminRoutes(services.admin, services.siteSettings))
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
+    .route('/admin/ai', adminAiRoutes(services.ai))
     .route('/admin', adminSettingsRoutes(services.settings, services.siteSettings))
     .route('/admin', adminCurrencyRoutes(services.currencies))
     .route('/admin', adminCategoryImageRoutes(services.categories))

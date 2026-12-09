@@ -363,3 +363,44 @@ export interface AppleSignedDataVerifier {
   verifyTransaction(signedTransaction: string): Promise<AppleTransaction>;
   verifyNotification(signedPayload: string): Promise<AppleNotification>;
 }
+
+/** A part of an LLM message: text, or an image (https URL or `data:` URL) for vision and OCR. */
+export type LlmContentPart = { type: 'text'; text: string } | { type: 'image'; url: string };
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string | LlmContentPart[];
+}
+export interface LlmUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+export interface LlmChatRequest {
+  model: string;
+  messages: LlmMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  signal?: AbortSignal;
+}
+export interface LlmChatResult {
+  text: string;
+  usage: LlmUsage;
+}
+export interface LlmEmbedResult {
+  vectors: number[][];
+  usage: LlmUsage;
+}
+/** One provider account (base URL + key). Adapters: `OpenAiCompatibleClient`, `AnthropicClient`, `FakeLlmClient`. */
+export interface LlmClient {
+  chat(req: LlmChatRequest): Promise<LlmChatResult>;
+  embed(req: { model: string; input: string[]; signal?: AbortSignal }): Promise<LlmEmbedResult>;
+  listModels(signal?: AbortSignal): Promise<{ id: string; name: string | null }[]>;
+}
+export interface LlmClientConfig {
+  provider: 'VERCEL' | 'OPENROUTER' | 'OPENCODE' | 'OPENAI' | 'ANTHROPIC' | 'GOOGLE' | 'CUSTOM';
+  apiKey: string;
+  baseUrl: string;
+}
+/** Builds a client for a saved credential (the container's `HttpLlmClientFactory`; tests pass fakes). */
+export interface LlmClientFactory {
+  create(config: LlmClientConfig): LlmClient;
+}

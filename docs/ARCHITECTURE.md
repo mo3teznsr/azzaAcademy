@@ -84,3 +84,16 @@ AWS setup:
 7. **Original uploads**: with a signing key the API signs lesson `videoUrl`s and download redirects. `course-videos/*` also holds public course intro videos, so restrict that behaviour only once intro videos are signed too or lesson uploads move to their own folder; until then originals still rely on unguessable keys.
 
 Existing videos: `POST /api/v1/admin/lessons-streaming/backfill` (or `VIDEO_TRANSCODE_BACKFILL=true`) submits jobs for lessons uploaded before streaming was set up.
+
+## AI providers
+
+Admins add provider keys in **Admin › AI** (Vercel AI Gateway, OpenRouter, OpenCode, OpenAI, Anthropic, Google Gemini, or any
+OpenAI-compatible URL) and pick the model, plus an optional backup, for each task (`CHAT`, `ASSISTANT`, `CRM_REPLY`,
+`EMBEDDING`, `OCR`, `GRADING`).
+
+- Keys are encrypted at rest with AES-256-GCM (`SecretBox`, key from `AI_KEYS_ENCRYPTION_KEY`, required in production) and
+  never returned; only the last four characters are shown. Key changes are audited without the key.
+- Every AI feature calls **`AiGateway`** (`chat`, `embed`): it resolves the task's model, enforces the monthly budget
+  (`AiSettings.monthlyBudgetFils`, costed from the per-task prices) and the per-user 24-hour request limit, falls back to the
+  backup model on a provider error, and writes each attempt to `AiUsage`.
+- Provider clients sit behind the `LlmClient` port: `OpenAiCompatibleClient`, `AnthropicClient`, and `FakeLlmClient` for tests.
