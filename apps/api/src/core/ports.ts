@@ -366,9 +366,25 @@ export interface AppleSignedDataVerifier {
 
 /** A part of an LLM message: text, or an image (https URL or `data:` URL) for vision and OCR. */
 export type LlmContentPart = { type: 'text'; text: string } | { type: 'image'; url: string };
+/** A tool call the model asked for; `arguments` is the parsed JSON object. */
+export interface LlmToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
 export interface LlmMessage {
-  role: 'system' | 'user' | 'assistant';
+  role: 'system' | 'user' | 'assistant' | 'tool';
   content: string | LlmContentPart[];
+  /** assistant: the tools it called in this turn. */
+  toolCalls?: LlmToolCall[];
+  /** tool: which call this result answers. */
+  toolCallId?: string;
+}
+/** A tool the model may call; `parameters` is a JSON Schema object. */
+export interface LlmTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
 }
 export interface LlmUsage {
   inputTokens: number;
@@ -380,10 +396,13 @@ export interface LlmChatRequest {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  tools?: LlmTool[];
 }
 export interface LlmChatResult {
   text: string;
   usage: LlmUsage;
+  /** Tools the model wants run before it answers (empty when it answered). */
+  toolCalls?: LlmToolCall[];
 }
 export interface LlmEmbedResult {
   vectors: number[][];

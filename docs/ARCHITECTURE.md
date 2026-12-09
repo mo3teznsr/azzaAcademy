@@ -123,3 +123,21 @@ What the AI can search and quote (**Admin › Knowledge base**). Module: `src/mo
   swap `vectorSearch` for pgvector when the database has it.
 - **Evals:** `bun run eval:knowledge` runs `evals/knowledge.json` (expected sources, forbidden sources = leaks, answer
   checks). `KNOWLEDGE_TEST_DATABASE_URL=… bun test test/knowledge-db.test.ts` checks the raw SQL against a real database.
+
+## AI assistant
+
+The ✦ button in every signed-in area opens the assistant (`features/assistant`, API `/api/v1/assistant`, module
+`src/modules/assistant`).
+
+- **Loop.** `AssistantService.send` runs the `ASSISTANT` model with the role's tools (up to 6 steps; the last step offers
+  no tools so it must answer). Threads, every message (user, assistant, tool results) and ratings are stored.
+- **Tools run as the user** through the existing services, so their permission checks apply (`tools/*.tools.ts`):
+  learners (schedule, courses, progress, assignments + submit, quizzes, catalog, waitlist, support ticket, certificates),
+  teachers (batches, roster, announcements, assignments, quizzes, grading) and admins (reports, people, support tickets,
+  pending transfers). Admin services trust their callers, so admin tools check the role themselves.
+- **Acting vs confirming.** Write tools act directly and are audited (`AI_TOOL_WRITE`, `via: 'ai'`). Tools marked `confirm`
+  (losing a place, money, deletion) only create an `AiAction`; it runs once when the user presses Confirm (15-minute
+  expiry, audited as `AI_ACTION_EXECUTED`). The assistant has no tool that moves money.
+- **Knowledge.** `search_knowledge` uses the knowledge base with the user's access; its hits become numbered citations.
+- **Safety.** The system prompt marks tool output and knowledge text as data; results are trimmed (`slim`) and secrets dropped.
+- **Providers.** Tool calling is in the `LlmClient` port for both OpenAI-style providers and Anthropic.
