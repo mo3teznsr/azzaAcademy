@@ -16,6 +16,12 @@ import { MarkItDownConverter, PlainTextConverter } from './infrastructure/conver
 import { findUserByEmail, PrismaKnowledgeContent } from './modules/knowledge/knowledge-content';
 import { PrismaKnowledgeRepository } from './modules/knowledge/knowledge.repository';
 import { KnowledgeService } from './modules/knowledge/knowledge.service';
+import { PrismaAssistantRepository } from './modules/assistant/assistant.repository';
+import { AssistantService } from './modules/assistant/assistant.service';
+import { adminTools } from './modules/assistant/tools/admin.tools';
+import { knowledgeTools } from './modules/assistant/tools/knowledge.tools';
+import { studentTools } from './modules/assistant/tools/student.tools';
+import { teacherTools } from './modules/assistant/tools/teacher.tools';
 import { CloudFrontUrlSigner, UnsignedUrls } from './infrastructure/cdn/cloudfront-url-signer';
 import { DisabledVideoTranscoder, MediaConvertTranscoder } from './infrastructure/video/mediaconvert-transcoder';
 import { DownloadLinkSigner } from './modules/lessons/download-link';
@@ -600,7 +606,31 @@ export function createContainer(config: AppConfig, adapters: Adapters = createAd
     { name: 'release-matured-earnings', everyMs: 60 * 60_000, run: async () => ({ released: await payouts.releaseMatured() }) },
   ];
 
-  return { config, auth, adapters, services, jobs };
+  // AI assistant: every tool calls the services above as the signed-in user.
+  const assistant = new AssistantService(
+    new PrismaAssistantRepository(db),
+    aiGateway,
+    [
+      ...knowledgeTools(knowledge),
+      ...studentTools(services),
+      ...teacherTools(services),
+      ...adminTools({
+        ...services,
+        pendingTransfers: async () => {
+          const statuses = ['VERIFYING', 'AMOUNT_MISMATCH'] as const;
+          const [seats, plans] = await Promise.all([
+            services.orders.list({ statuses: [...statuses], method: 'BANK_TRANSFER', skip: 0, take: 20 }),
+            services.subscriptionTransfers.list({ statuses: [...statuses], skip: 0, take: 20 }),
+          ]);
+          return { seats: seats.items, plans: plans.items, total: seats.total + plans.total };
+        },
+      }),
+    ],
+    new PrismaAuditLog(db),
+    clock,
+  );
+
+  return { config, auth, adapters, services: { ...services, assistant }, jobs };
 }
 
 export type Container = ReturnType<typeof createContainer>;

@@ -33,6 +33,7 @@ import { adminSettingsRoutes, siteSettingsRoutes } from './modules/settings/sett
 import { adminAiRoutes } from './modules/ai/ai.routes';
 import { internalLlmRoutes } from './modules/ai/internal-llm.routes';
 import { adminKnowledgeRoutes } from './modules/knowledge/knowledge.routes';
+import { assistantRoutes } from './modules/assistant/assistant.routes';
 import { adminCurrencyRoutes, currencyRoutes } from './modules/currencies/currency.routes';
 import { adminReportRoutes } from './modules/reports/report.routes';
 import { statsRoutes } from './modules/stats/stats.routes';
@@ -139,6 +140,7 @@ export function createApp(container: Container) {
     .route('/admin', adminRoutes(services.admin, services.siteSettings))
     .route('/admin', adminMediaRoutes(services.courseMedia))
     .route('/admin', adminBlogRoutes(services.blog))
+    .route('/assistant', assistantRoutes(services.assistant))
     .route('/admin/ai', adminAiRoutes(services.ai))
     .route('/admin/knowledge', adminKnowledgeRoutes({ service: services.knowledge, storage: adapters.storage, findUser: services.findKnowledgeUser }))
     .route('/admin', adminSettingsRoutes(services.settings, services.siteSettings))

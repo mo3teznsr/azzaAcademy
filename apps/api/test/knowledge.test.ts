@@ -164,7 +164,7 @@ class FakeGateway {
   }
   async chat(_task: AiTask, req: Omit<LlmChatRequest, 'model'>) {
     this.chats.push({ ...req, model: 'chat-1' });
-    return { text: 'Refunds are possible within 14 days [1].', provider: 'OPENAI' as const, model: 'chat-1', usedFallback: false, usage: { inputTokens: 1, outputTokens: 1 }, costFils: 0, durationMs: 1 };
+    return { text: 'Refunds are possible within 14 days [1].', toolCalls: [], provider: 'OPENAI' as const, model: 'chat-1', usedFallback: false, usage: { inputTokens: 1, outputTokens: 1 }, costFils: 0, durationMs: 1 };
   }
 }
 
@@ -493,7 +493,7 @@ describe('internal LLM endpoint', () => {
       chat: async (task: AiTask, req: Omit<LlmChatRequest, 'model'>, ctx: { userId: string | null }) => {
         calls.push({ task, req, userId: ctx.userId });
         if ((req.messages[0]!.content as string) === 'fail') throw new AppError('budget', 422, 'AI_BUDGET_REACHED');
-        return { text: 'extracted text', provider: 'OPENAI' as const, model: 'vision-1', usedFallback: false, usage: { inputTokens: 10, outputTokens: 3 }, costFils: 0, durationMs: 1 };
+        return { text: 'extracted text', toolCalls: [], provider: 'OPENAI' as const, model: 'vision-1', usedFallback: false, usage: { inputTokens: 10, outputTokens: 3 }, costFils: 0, durationMs: 1 };
       },
     };
     return { app: new Hono().route('/internal/llm/v1', internalLlmRoutes(gateway, 'x'.repeat(32))), calls };

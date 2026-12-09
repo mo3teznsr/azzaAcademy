@@ -19,3 +19,4 @@ export * from './progress';
 export * from './blog';
 export * from './ai';
 export * from './knowledge';
+export * from './assistant';

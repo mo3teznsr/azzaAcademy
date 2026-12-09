@@ -2066,3 +2066,74 @@ model KnowledgeChunk {
   @@index([visibility, courseId])
   @@index([embeddingModel])
 }
+
+// ───────────────────────── AI assistant ─────────────────────────
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  TOOL
+}
+
+enum AiActionStatus {
+  /// Waiting for the user to press Confirm (actions that move money or delete data).
+  PENDING
+  CANCELLED
+  EXECUTED
+  FAILED
+  EXPIRED
+}
+
+/// One assistant conversation, owned by one user.
+model AiThread {
+  id        String      @id @default(cuid())
+  userId    String
+  title     String      @default("")
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+  messages  AiMessage[]
+  actions   AiAction[]
+
+  @@index([userId, updatedAt])
+}
+
+model AiMessage {
+  id         String        @id @default(cuid())
+  threadId   String
+  thread     AiThread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  role       AiMessageRole
+  content    String        @default("")
+  /// ASSISTANT: tools it called ([{ id, name, arguments }]). TOOL: unused.
+  toolCalls  Json?
+  /// TOOL: the call it answers and the tool's name.
+  toolCallId String?
+  toolName   String?
+  /// ASSISTANT: knowledge-base sources it could cite ([{ n, title, kind, refId }]).
+  citations  Json?
+  model      String?
+  /// Thumbs up (1) / down (-1) from the user; feeds the eval set.
+  rating     Int?
+  createdAt  DateTime      @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+/// An action the assistant prepared that needs the user's confirmation, and what happened to it.
+model AiAction {
+  id        String         @id @default(cuid())
+  threadId  String
+  thread    AiThread       @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  userId    String
+  tool      String
+  arguments Json
+  /// What will happen, in words the user sees on the Confirm card.
+  summary   String
+  status    AiActionStatus @default(PENDING)
+  result    Json?
+  error     String?
+  expiresAt DateTime
+  decidedAt DateTime?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, status])
+}
